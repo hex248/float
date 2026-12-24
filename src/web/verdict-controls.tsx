@@ -2,7 +2,7 @@ import { Check, Circle, CircleCheck, X } from "lucide-react";
 import { useState } from "react";
 import type { Draft, Group, Item, Target, Verdict } from "../core/schema.ts";
 import { canJudge, findPick, findUndecided, setVerdict, verdictFor } from "../core/verdicts.ts";
-import { Button, Modal } from "./ui.tsx";
+import { Button, Modal, sendOnEnter } from "./ui.tsx";
 
 type VerdictControlsProps = {
   target: Target;
@@ -120,11 +120,7 @@ function DenyDialog(props: { title: string; onClose: () => void; onDeny: (messag
             maxLength={20_000}
             value={message}
             onChange={(event) => setMessage(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
+            onKeyDown={(event) => sendOnEnter(event, () => event.currentTarget.form?.requestSubmit())}
             className="mt-2 w-full resize-y rounded border border-line bg-raised p-2 text-text"
           />
         </label>

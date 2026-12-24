@@ -102,8 +102,13 @@ try {
   await page.mouse.down();
   await page.mouse.move(...at(299.5, 299.5), { steps: 5 });
   await page.mouse.up();
+  // enter adds the comment, and shift and enter starts a new line
   await comment.fill("Too large");
-  await add.click();
+  await comment.press("Shift+Enter");
+  await comment.pressSequentially("by half");
+  await comment.press("Enter");
+  await page.getByText("by half").waitFor();
+  assert.equal(await comment.inputValue(), "");
   await shot("marks");
 
   await page.getByRole("button", { name: /freeform/ }).click();
@@ -132,7 +137,7 @@ try {
   await list.getByRole("button", { name: "Deny Wave" }).click();
   await page.getByRole("textbox", { name: /What needs to change/ }).fill("Edges are harsh");
   await shot("deny");
-  await page.getByRole("dialog").getByRole("button", { name: "Deny" }).click();
+  await page.keyboard.press("Enter");
   await page.getByText("1 approved, 1 denied").first().waitFor();
   // the list and the viewer show the same verdict
   assert.equal(await viewer.getByRole("button", { name: "Deny Wave" }).getAttribute("aria-pressed"), "true");
@@ -176,7 +181,7 @@ try {
   assert.equal(code, 0);
   if (shots) await writeFile(join(shots, "feedback.md"), text);
   assert.match(text, /c1 \[point at pixel \(200, 150\) of 800x600\]: Soften this edge/);
-  assert.match(text, /c2 \[rect \(100, 100\) to \(300, 300\) of 800x600\]: Too large/);
+  assert.match(text, /c2 \[rect \(100, 100\) to \(300, 300\) of 800x600\]: Too large\n {2}by half/);
   assert.match(text, /c3 \[lasso, bounds \(400, \d+\) to \(5\d\d, 5\d\d\) of 800x600\]: Empty here/);
   assert.match(text, /- c4: Nice direction/);
   assert.match(text, /### Item wave: Wave\n\nSource: .*wave\.png\nVerdict: denied\nMessage: Edges are harsh/);

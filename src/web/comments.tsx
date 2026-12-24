@@ -5,7 +5,7 @@ import type { Anchor, Comment, Group, Item, Reply, Span, Target } from "../core/
 import { summariseSpan } from "../core/timing.ts";
 import { sameTarget } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
-import { Button, IconButton } from "./ui.tsx";
+import { Button, IconButton, sendOnEnter } from "./ui.tsx";
 
 export type Composer = {
   target: Target;
@@ -152,11 +152,7 @@ export function CommentComposer(
           event.preventDefault();
           attach(event.clipboardData.files);
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-            event.currentTarget.form?.requestSubmit();
-          }
-        }}
+        onKeyDown={(event) => sendOnEnter(event, () => event.currentTarget.form?.requestSubmit())}
         className="block w-full resize-y rounded border border-line bg-raised p-2 placeholder:text-muted"
       />
       <Attachments {...props} assets={composer.attachments}>
@@ -330,7 +326,7 @@ function CommentEntry(props: Location & NumberedComment & CommentActions) {
             onChange={(event) => setEditing(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") setEditing(null);
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) save();
+              sendOnEnter(event, save);
             }}
             className="block w-full resize-y rounded border border-line bg-panel p-2"
           />

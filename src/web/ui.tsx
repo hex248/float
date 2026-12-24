@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef } from "react";
+import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 
 const tones = {
   plain: "border-line bg-raised hover:border-muted",
@@ -54,4 +54,13 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
       {props.children}
     </dialog>
   );
+}
+
+// enter sends what was written, and shift and enter starts a new line
+export function sendOnEnter(event: KeyboardEvent<HTMLTextAreaElement>, send: () => void): void {
+  // enter also confirms a word when writing in languages such as japanese
+  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  // holding the key down should not send anything twice
+  if (!event.repeat) send();
 }
