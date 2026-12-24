@@ -11,6 +11,7 @@ const samples = Array.from({ length: 20 }, (_, index): SurfaceSample => {
     position: [x, 1, 0],
     normal: [0, 0, 1],
     uv: [x < 0 ? 1 + x : x, 0.5],
+    shown: null,
     size: 0.01,
     eye: 0,
   };
@@ -23,6 +24,7 @@ const anchor: ModelAnchor = {
   eyes: [[0, 1, 3]],
   camera: { position: [0, 1, 3], target: [0, 1, 0] },
   lighting: "studio",
+  time: null,
 };
 
 test("uvs on each side of a seam are separate regions", () => {

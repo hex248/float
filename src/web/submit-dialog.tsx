@@ -25,6 +25,7 @@ export function SubmitDialog({ view, hasUnaddedComment, onClose, onGoTo, onSubmi
     ["Denied", counts.denied],
     ...(groups.some((group) => group.mode === "pick-one") ? [["Picked", counts.picked] as const] : []),
     ["Comments", view.draft.comments.length],
+    ...(view.draft.tuning.length > 0 ? [["Adjusted values", view.draft.tuning.length] as const] : []),
   ] as const;
 
   async function send() {

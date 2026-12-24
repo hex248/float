@@ -57,6 +57,7 @@ describe("store", () => {
     const draft: Draft = {
       verdicts: { "item:blade": { decision: "denied", message: "Close" } },
       comments: [comment({ text: "Good overall" }), marked],
+      tuning: [],
     };
     const text = formatFeedback(
       await store.submitFeedback(review.id, 1, draft, new Map([[marked.key, PNG]])),
@@ -70,7 +71,12 @@ describe("store", () => {
 
   test("comment ids continue into the next round", async () => {
     const { review } = await store.createReview(manifest, dir);
-    await store.submitFeedback(review.id, 1, { verdicts: {}, comments: [comment({ text: "x" })] }, new Map());
+    await store.submitFeedback(
+      review.id,
+      1,
+      { verdicts: {}, comments: [comment({ text: "x" })], tuning: [] },
+      new Map(),
+    );
     const { round } = await store.addRound(review.id, manifest, dir);
     expect(round.number).toBe(2);
     expect((await store.view(review.id)).firstComment).toBe(2);
@@ -78,7 +84,11 @@ describe("store", () => {
 
   test("approval carries over until the file changes", async () => {
     const { review } = await store.createReview(manifest, dir);
-    const approve: Draft = { verdicts: { batch: { decision: "approved", message: "" } }, comments: [] };
+    const approve: Draft = {
+      verdicts: { batch: { decision: "approved", message: "" } },
+      comments: [],
+      tuning: [],
+    };
     const isCarried = (round: Round) => round.groups[0]?.items[0]?.carried;
     await store.submitFeedback(review.id, 1, approve, new Map());
     expect(isCarried((await store.addRound(review.id, manifest, dir)).round)).toBe(true);
@@ -97,6 +107,7 @@ describe("store", () => {
     const judge = (decision: "approved" | "denied"): Draft => ({
       verdicts: { "item:blade": { decision, message: "" } },
       comments: [],
+      tuning: [],
     });
     await store.submitFeedback(review.id, 1, judge("approved"), new Map());
     await store.addRound(review.id, manifest, dir);
@@ -109,7 +120,7 @@ describe("store", () => {
   test("replies must match comments, and missing ones are reported", async () => {
     const { review } = await store.createReview(manifest, dir);
     const comments = [comment({ text: "one" }), comment({ text: "two" })];
-    await store.submitFeedback(review.id, 1, { verdicts: {}, comments }, new Map());
+    await store.submitFeedback(review.id, 1, { verdicts: {}, comments, tuning: [] }, new Map());
     const reply = (id: string) => ({
       ...manifest,
       replies: [{ comment: id, status: "fixed" as const, note: "" }],
@@ -129,6 +140,7 @@ describe("store", () => {
     const choose = (decision: "approved" | "picked"): Draft => ({
       verdicts: { "item:a": { decision, message: "" } },
       comments: [],
+      tuning: [],
     });
     expect(store.submitFeedback(review.id, 1, choose("approved"), new Map())).rejects.toThrow("does not fit");
     const feedback = await store.submitFeedback(review.id, 1, choose("picked"), new Map());
@@ -176,6 +188,6 @@ test("the manifest rejects repeated item ids and unsupported fields", () => {
     }),
   ).toBe(false);
   expect(parse({ title: "x", groups: [{ id: "one", mode: "pick-one", items }] })).toBe(false);
-  const withShaders = [{ id: "a", file: "a.glb", shaders: {} }];
-  expect(parse({ title: "x", groups: [{ id: "one", items: withShaders }] })).toBe(false);
+  const withAudio = [{ id: "a", file: "a.glb", audio: "a.wav" }];
+  expect(parse({ title: "x", groups: [{ id: "one", items: withAudio }] })).toBe(false);
 });

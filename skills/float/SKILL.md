@@ -71,6 +71,46 @@ Submit the model itself rather than renders of it, so the user can turn it aroun
   `{ "id": "sword", "file": "sword.glb", "lighting": ["sunset", "studio"] }`
 - Pass on any warnings that `flo submit` prints if they affect what the user will see.
 
+### Shaders
+
+A model's materials can be replaced with GLSL, by material name. `"*"` covers every material without its own:
+
+```json
+{
+  "id": "sword",
+  "file": "sword.glb",
+  "shaders": {
+    "Steel": {
+      "vertex": "steel.vert",
+      "fragment": "steel.frag",
+      "uniforms": {
+        "wear": { "value": 0.3, "min": 0, "max": 1 },
+        "tint": { "value": "#8899aa" },
+        "offset": { "value": [0.5, 0] },
+        "scratches": { "texture": "scratches.png" },
+        "uTime": { "auto": "time" }
+      }
+    }
+  }
+}
+```
+
+- The files are used as a three.js `ShaderMaterial` (WebGL 2). There is no support for JavaScript materials.
+- Give numbers a `min` and `max` when the right value is a matter of taste. The user gets a slider, and you get the
+  value they chose. `step` is optional.
+- Hex colours arrive as linear `vec3`. Lists of 2 to 4 numbers are vectors. Add `"srgb": true` to a texture that holds
+  colours. File paths are relative to the manifest.
+- `auto` values are kept up to date by float: `time` in seconds, `resolution` in pixels, and `sunDirection` (world
+  space, towards the sun), `sunColor` and `ambientColor`, which follow the chosen lighting. A shader that ignores the
+  last three looks the same in every lighting setup.
+- End the fragment shader with `#include <tonemapping_fragment>` and `#include <colorspace_fragment>`, or colours
+  come out too dark. Other three.js chunks work too, but not your own include files.
+- `vertex` is optional. The default one passes on `vUv`, `vNormal` and `vWorldPosition`, both in world space, and
+  handles skinning. Your own has to include the skinning chunks if the model is skinned.
+- Whether a material is transparent or double-sided comes from the model file.
+- Compile the shaders before submitting if you can. `flo submit` catches missing files, wrong material names and
+  undeclared uniforms, but a compile error is only shown to the user.
+
 ### Replying to comments
 
 From the second round on, answer every comment from the previous one. The user sees each reply beside their
@@ -130,6 +170,8 @@ Message: Close, but the seam is distracting
     so its (x, y, z) is (x, -z, y) in Blender.
   - UVs are as stored in the file. V runs down from the top of the texture in glTF, and up from the bottom in OBJ
     and FBX. An area across a seam has several UV ranges.
+  - With a shader, `moved by the shader to` says where the spot appeared. The position is still the one on the mesh.
+    `at 1.75s` is the value of `time` when it was marked.
   - Only surfaces the user could see are included. Look at the marked view to judge what they meant.
 - Comments can also be on a group or, at the top, on everything.
 - `approved` can still come with comments. Address them, but do not rework the rest of that item.
@@ -139,6 +181,8 @@ Message: Close, but the seam is distracting
   accepted.
 - `picked` names the alternative the user chose. `not picked` is not criticism of the others. A `denied` pick-one
   group means none of them were right.
+- `Tuned: wear of "Steel" from 0.3 to 0.45` means the user moved a slider. Use that value from then on. If the item
+  was approved, the approval was for that value: put exactly it in the manifest and the approval carries over.
 - `unreviewed` means the user did not decide. Do not treat it as approval.
 - `mixed` means the things inside have different verdicts.
 - Comment ids are unique within the review. Use them in your replies.

@@ -5,7 +5,6 @@ import {
   MOUSE,
   type Object3D,
   PerspectiveCamera,
-  Ray,
   Scene,
   Sphere,
   SRGBColorSpace,
@@ -16,13 +15,15 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Camera, Item, Lighting, ModelAnchor, SurfaceSample, Vec3 } from "../../core/schema.ts";
+import type { Camera, Item, Lighting, ModelAnchor, SurfaceSample, Tuning, Vec3 } from "../../core/schema.ts";
 import { MAX_SAMPLES } from "../../core/surface.ts";
+import { type Clock, readClock, stopClock } from "../clock.ts";
 import { Highlighter } from "./highlighter.ts";
 import { LightingRig } from "./lighting.ts";
-import { type FileUrl, loadModel, meshName } from "./load.ts";
+import { createManager, type FileUrl, loadModel, meshName } from "./load.ts";
 import { MESH_LAYER } from "./passes.ts";
 import { type Hit, TrianglePicker } from "./picker.ts";
+import { createAutomaticValues, readShaderError, ShaderSet, usesTime } from "./shaders.ts";
 
 export type Position = { x: number; y: number };
 export type ModelTool = "navigate" | ModelAnchor["tool"];
@@ -42,7 +43,7 @@ const NOTHING = null;
 const round = (value: number) => Number(value.toPrecision(5));
 const toVec3 = ({ x, y, z }: Vector3): Vec3 => [round(x), round(y), round(z)];
 
-function triangleVertices({ mesh, triangle }: Hit): [number, number, number] {
+function triangleVertices({ mesh, triangle }: Pick<Hit, "mesh" | "triangle">): [number, number, number] {
   const { index } = mesh.geometry;
   const at = (corner: number) => (index ? index.getX(triangle * 3 + corner) : triangle * 3 + corner);
   return [at(0), at(1), at(2)];
@@ -67,6 +68,7 @@ export class ModelViewer {
   private readonly bounds = new Sphere(new Vector3(), 1);
   private readonly observer: ResizeObserver;
   private meshes: Mesh[] = [];
+  private item: Item | null = null;
   private model: Group | null = null;
   private lighting: Lighting = "studio";
   private view: Camera | null = null;
@@ -76,6 +78,12 @@ export class ModelViewer {
   private isApplyingView = false;
   private isMoving = false;
   private isDisposed = false;
+  private readonly automatic = createAutomaticValues();
+  private shaders: ShaderSet | null = null;
+  private shaderError: string | null = null;
+  private hasTime = false;
+  private clock: Clock = stopClock(0);
+  private tuning: Tuning[] = [];
 
   constructor(
     private readonly container: HTMLElement,
@@ -89,6 +97,12 @@ export class ModelViewer {
     this.renderer.setPixelRatio(devicePixelRatio);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.autoClear = false;
+    this.renderer.debug.onShaderError = (gl, _program, vertex, fragment) => {
+      this.shaderError ??= readShaderError(gl, [
+        ["vertex", vertex],
+        ["fragment", fragment],
+      ]);
+    };
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.zoomToCursor = true;
@@ -111,8 +125,17 @@ export class ModelViewer {
   }
 
   async load(item: Item, fileUrl: FileUrl): Promise<void> {
-    const model = await loadModel(item, fileUrl);
-    if (this.isDisposed) return;
+    const manager = createManager(item, fileUrl);
+    const [model, shaders] = await Promise.all([
+      loadModel(item, fileUrl, manager),
+      ShaderSet.load(item, fileUrl, manager, this.automatic),
+    ]);
+    if (this.isDisposed) return shaders.dispose();
+    this.shaders = shaders;
+    this.hasTime = usesTime(item);
+    shaders.apply(model);
+    shaders.tune(item, this.tuning);
+    this.item = item;
     this.model = model;
     this.scene.add(model);
     model.traverse((child: Object3D) => {
@@ -127,14 +150,36 @@ export class ModelViewer {
     for (const mesh of this.meshes) mesh.layers.enable(MESH_LAYER);
     this.picker.setMeshes(this.meshes);
     this.highlighter.setMeshes(this.meshes);
-    this.lights.apply(this.lighting, this.bounds.center, this.bounds.radius);
+    this.setLighting(this.lighting);
     this.applyView();
+    this.draw();
+    if (this.shaderError) throw new Error(this.shaderError);
+  }
+
+  setTuning(tuning: Tuning[]): void {
+    this.tuning = tuning;
+    if (this.item) this.shaders?.tune(this.item, tuning);
+    this.picker.invalidate();
+    this.requestDraw();
+  }
+
+  setClock(clock: Clock): void {
+    this.clock = clock;
+    this.requestDraw();
+  }
+
+  private get isAnimating(): boolean {
+    return this.hasTime && this.clock.isPlaying;
   }
 
   setLighting(lighting: Lighting): void {
     this.lighting = lighting;
     if (!this.model) return;
     this.lights.apply(lighting, this.bounds.center, this.bounds.radius);
+    const light = this.lights.describe(lighting);
+    this.automatic.sunDirection.value.copy(light.sunDirection);
+    this.automatic.sunColor.value.copy(light.sunColor);
+    this.automatic.ambientColor.value.copy(light.ambientColor);
     this.requestDraw();
   }
 
@@ -214,13 +259,21 @@ export class ModelViewer {
 
   private draw(): void {
     if (!this.model || this.isDisposed) return;
+    // only moves on here, so a mark and its picture show the same moment
+    const time = this.hasTime ? readClock(this.clock) : 0;
+    if (time !== this.automatic.time.value) {
+      this.automatic.time.value = time;
+      this.picker.invalidate();
+    }
     this.render(this.marks, this.activeKey);
     this.onDraw();
+    if (this.isAnimating) this.requestDraw();
   }
 
   private render(marks: ModelMark[], activeKey: string | null): void {
     this.updateClipping();
     this.renderer.clear();
+    this.renderer.getDrawingBufferSize(this.automatic.resolution.value);
     this.renderer.render(this.scene, this.camera);
     for (const { key, anchor } of marks) this.drawMark(anchor, key === activeKey);
   }
@@ -228,21 +281,14 @@ export class ModelViewer {
   private updateClipping(): void {
     const { center, radius } = this.bounds;
     const distance = this.camera.position.distanceTo(center);
-    this.camera.near = Math.max(distance - radius * 1.1, radius * 0.002);
-    this.camera.far = distance + radius * 1.1;
+    // shaders can push the surface out past the model's own bounds
+    const reach = radius * (this.item?.shaders.some(({ vertex }) => vertex) ? 4 : 1.1);
+    this.camera.near = Math.max(distance - reach, radius * 0.002);
+    this.camera.far = distance + reach;
     this.camera.updateProjectionMatrix();
   }
 
   // --- finding surfaces
-
-  private rayAt({ x, y }: Position): Ray {
-    const { width, height } = this.size;
-    this.camera.updateMatrixWorld();
-    const pointer = new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2);
-    const origin = new Vector3().setFromMatrixPosition(this.camera.matrixWorld);
-    const direction = new Vector3(pointer.x, pointer.y, 0.5).unproject(this.camera).sub(origin).normalize();
-    return new Ray(origin, direction);
-  }
 
   private hitAt(position: Position): Hit | null {
     const { width, height } = this.size;
@@ -250,29 +296,31 @@ export class ModelViewer {
     return this.picker.pick(this.camera, width, height, position.x, position.y);
   }
 
+  private triangleOf(mesh: Mesh, triangle: number): Triangle {
+    const [a, b, c] = triangleVertices({ mesh, triangle }).map((vertex) =>
+      mesh.getVertexPosition(vertex, new Vector3()).applyMatrix4(mesh.matrixWorld),
+    ) as [Vector3, Vector3, Vector3];
+    return new Triangle(a, b, c);
+  }
+
   // `spacing` is the distance between neighbouring samples in pixels, which decides how much each one covers
   private sampleAt(position: Position, spacing: number, shared: Shared): SurfaceSample | null {
     const hit = this.hitAt(position);
     if (!hit || !this.model) return null;
-    const ray = this.rayAt(position);
     const vertices = triangleVertices(hit);
-    const [a, b, c] = vertices.map((vertex) =>
-      hit.mesh.getVertexPosition(vertex, new Vector3()).applyMatrix4(hit.mesh.matrixWorld),
-    ) as [Vector3, Vector3, Vector3];
-    const triangle = new Triangle(a, b, c);
-    const point =
-      ray.intersectTriangle(a, b, c, false, new Vector3()) ??
-      triangle.closestPointToPoint(
-        ray.closestPointToPoint(triangle.getMidpoint(new Vector3()), new Vector3()),
-        new Vector3(),
-      );
+    const triangle = this.triangleOf(hit.mesh, hit.triangle);
+    const { a, b, c } = triangle;
+    const { weights } = hit;
+    const point = new Vector3()
+      .addScaledVector(a, weights.x)
+      .addScaledVector(b, weights.y)
+      .addScaledVector(c, weights.z);
     const normal = triangle.getNormal(new Vector3());
-    if (normal.dot(ray.direction) > 0) normal.negate();
+    if (!hit.isFront) normal.negate();
 
     const coordinates = hit.mesh.geometry.getAttribute("uv");
-    const weights = triangle.getBarycoord(point, new Vector3());
     let uv: SurfaceSample["uv"] = null;
-    if (coordinates && weights) {
+    if (coordinates) {
       const mixed = new Vector2();
       vertices.forEach((vertex, corner) => {
         const corners = new Vector2(coordinates.getX(vertex), coordinates.getY(vertex));
@@ -294,10 +342,15 @@ export class ModelViewer {
     if (surfaceIndex < 0) surfaceIndex = surfaces.push(surface) - 1;
 
     const pixel =
-      (2 * Math.tan((this.camera.fov * Math.PI) / 360) * point.distanceTo(ray.origin)) / this.size.height;
-    const eye = toVec3(this.toFile(ray.origin.clone()));
+      (2 * Math.tan((this.camera.fov * Math.PI) / 360) * hit.shown.distanceTo(this.camera.position)) /
+      this.size.height;
+    const eye = toVec3(this.toFile(this.camera.position.clone()));
     let eyeIndex = eyes.findIndex((entry) => entry.every((value, axis) => value === eye[axis]));
     if (eyeIndex < 0) eyeIndex = eyes.push(eye) - 1;
+    // reaches the corners of its square of screen
+    const size = pixel * spacing * 0.9;
+    // reading the depth back is not exact, so only a real move counts
+    const isMoved = hit.shown.distanceTo(point) > Math.max(pixel * 4, this.bounds.radius * 0.002);
     const toFile = this.model.matrixWorld.clone().invert();
     return {
       surface: surfaceIndex,
@@ -305,14 +358,22 @@ export class ModelViewer {
       position: toVec3(point.applyMatrix4(toFile)),
       normal: toVec3(normal.transformDirection(toFile)),
       uv,
-      // reaches the corners of its square of screen
-      size: round(pixel * spacing * 0.9),
+      shown: isMoved ? toVec3(this.toFile(hit.shown.clone())) : null,
+      size: round(size),
       eye: eyeIndex,
     };
   }
 
   private createAnchor(tool: ModelAnchor["tool"], shared: Shared, samples: SurfaceSample[]): ModelAnchor {
-    return { kind: "model", tool, ...shared, samples, camera: this.currentView(), lighting: this.lighting };
+    return {
+      kind: "model",
+      tool,
+      ...shared,
+      samples,
+      camera: this.currentView(),
+      lighting: this.lighting,
+      time: this.hasTime ? this.automatic.time.value : null,
+    };
   }
 
   markPoint(position: Position): ModelAnchor | null {
@@ -359,9 +420,9 @@ export class ModelViewer {
   }
 
   orbitAround(position: Position): void {
-    const sample = this.sampleAt(position, 1, { surfaces: [], eyes: [] });
-    if (!sample || !this.model) return;
-    this.controls.target.copy(this.toWorld(sample.position));
+    const hit = this.hitAt(position);
+    if (!hit) return;
+    this.controls.target.copy(hit.shown);
     this.controls.update();
   }
 
@@ -378,19 +439,35 @@ export class ModelViewer {
 
   // where a spot on the model is on screen, and whether something is in front of it. that second part is null
   // while the camera is moving, as it is too slow to work out for every frame
-  locate(position: Vec3): Position & { isHidden: boolean | null } {
+  locate(anchor: ModelAnchor, sample: SurfaceSample): Position & { isHidden: boolean | null } {
     const { width, height } = this.size;
-    const world = this.toWorld(position);
+    const found = this.isMoving || this.isAnimating ? null : this.findMoved(anchor, sample);
+    if (found) return { ...found, isHidden: false };
+    const world = this.toWorld(sample.shown ?? sample.position);
     const projected = world.clone().project(this.camera);
     const x = ((projected.x + 1) / 2) * width;
     const y = ((1 - projected.y) / 2) * height;
     if (projected.z > 1 || projected.z < -1) return { x, y, isHidden: true };
-    if (this.isMoving) return { x, y, isHidden: null };
-    const inFront = this.sampleAt({ x, y }, 1, { surfaces: [], eyes: [] });
+    if (this.isMoving || this.isAnimating) return { x, y, isHidden: null };
+    const inFront = this.hitAt({ x, y });
     if (!inFront) return { x, y, isHidden: false };
     const depth = (point: Vector3) => point.distanceTo(this.camera.position);
-    const isHidden = depth(this.toWorld(inFront.position)) < depth(world) - this.bounds.radius * 0.015;
+    const isHidden = depth(inFront.shown) < depth(world) - this.bounds.radius * 0.015;
     return { x, y, isHidden };
+  }
+
+  // a slider or the time may have moved the surface since it was marked
+  private findMoved({ surfaces }: ModelAnchor, sample: SurfaceSample): Position | null {
+    if (!this.item?.shaders.some(({ vertex }) => vertex)) return null;
+    const mesh = this.meshes[surfaces[sample.surface]?.node ?? -1];
+    if (!mesh) return null;
+    const { width, height } = this.size;
+    const { triangle } = sample;
+    const weights = this.triangleOf(mesh, triangle).getBarycoord(
+      this.toWorld(sample.position),
+      new Vector3(),
+    );
+    return weights && this.picker.find(this.camera, width, height, { mesh, triangle, weights });
   }
 
   private drawMark(anchor: ModelAnchor, isActive: boolean): void {
@@ -424,7 +501,7 @@ export class ModelViewer {
 
     const [first] = anchor.samples;
     if (context && first && anchor.tool === "point") {
-      const { x, y } = this.locate(first.position);
+      const { x, y } = this.locate(anchor, first);
       context.beginPath();
       context.arc(x * ratio, y * ratio, 14, 0, Math.PI * 2);
       for (const [color, lineWidth] of [
@@ -448,6 +525,7 @@ export class ModelViewer {
     this.controls.dispose();
     this.picker.dispose();
     this.highlighter.dispose();
+    this.shaders?.dispose();
     this.lights.dispose();
     for (const { geometry, material } of this.meshes) {
       geometry.dispose();

@@ -4,7 +4,7 @@ import { MAX_SAMPLES } from "./surface.ts";
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
 // ".r0" and so on mark files that a model needs, so they cannot clash with another item's file
 export const ASSET_PATTERN =
-  /^[a-z0-9][a-z0-9-]{0,79}(\.r\d+)?\.(png|jpg|webp|glb|gltf|obj|fbx|stl|ply|bin|mtl)$/;
+  /^[a-z0-9][a-z0-9-]{0,79}(\.r\d+)?\.(png|jpg|webp|glb|gltf|obj|fbx|stl|ply|bin|mtl|glsl)$/;
 
 export const LIGHTING = ["studio", "daylight", "sunset", "night", "flat"] as const;
 const lightingSchema = z.enum(LIGHTING);
@@ -13,6 +13,46 @@ export type Lighting = z.infer<typeof lightingSchema>;
 const idSchema = z.string().regex(ID_PATTERN, "use lowercase letters, numbers and hyphens");
 const assetSchema = z.string().regex(ASSET_PATTERN);
 const titleSchema = z.string().trim().min(1).max(200);
+
+const finite = z.number().finite();
+const vec2 = z.tuple([finite, finite]);
+const vec3 = z.tuple([finite, finite, finite]);
+export type Vec2 = z.infer<typeof vec2>;
+export type Vec3 = z.infer<typeof vec3>;
+
+// values that float keeps up to date itself
+export const AUTOMATIC = ["time", "resolution", "sunDirection", "sunColor", "ambientColor"] as const;
+export type Automatic = (typeof AUTOMATIC)[number];
+
+const uniformSchema = z.union([
+  z
+    .strictObject({
+      value: finite,
+      min: finite.optional(),
+      max: finite.optional(),
+      step: finite.positive().optional(),
+    })
+    .refine(({ min, max }) => (min === undefined) === (max === undefined), "a slider needs both min and max")
+    .refine(
+      ({ value, min = value, max = value }) => min <= value && value <= max,
+      "value must be between min and max",
+    ),
+  z.strictObject({
+    value: z.union([
+      z.boolean(),
+      z.string().regex(/^#[0-9a-f]{6}$/i, 'write colours as "#rrggbb"'),
+      z.array(finite).min(2).max(4),
+    ]),
+  }),
+  z.strictObject({ texture: z.string().min(1), srgb: z.boolean().default(false) }),
+  z.strictObject({ auto: z.enum(AUTOMATIC) }),
+]);
+export type Uniform = z.infer<typeof uniformSchema>;
+
+const uniformsSchema = z.record(
+  z.string().regex(/^(?!gl_|__)[A-Za-z_]\w{0,99}$/, "not a valid uniform name"),
+  uniformSchema,
+);
 
 function findDuplicate(ids: string[]): string | undefined {
   return ids.find((id, index) => ids.indexOf(id) !== index);
@@ -43,6 +83,17 @@ export const manifestSchema = z
                 title: titleSchema.optional(),
                 file: z.string().min(1),
                 lighting: z.array(lightingSchema).min(1).optional(),
+                // by material name, or "*" for every material without its own
+                shaders: z
+                  .record(
+                    z.string().min(1).max(300),
+                    z.strictObject({
+                      fragment: z.string().min(1),
+                      vertex: z.string().min(1).optional(),
+                      uniforms: uniformsSchema.default({}),
+                    }),
+                  )
+                  .optional(),
               }),
             )
             .min(1),
@@ -76,6 +127,15 @@ export const reviewSchema = z.object({
 });
 export type Review = z.infer<typeof reviewSchema>;
 
+// like in the manifest, but files are the names of float's own copies
+const shaderSchema = z.object({
+  material: z.string(),
+  fragment: assetSchema,
+  vertex: assetSchema.nullable(),
+  uniforms: uniformsSchema,
+});
+export type Shader = z.infer<typeof shaderSchema>;
+
 const itemSchema = z.object({
   id: idSchema,
   title: z.string(),
@@ -86,6 +146,7 @@ const itemSchema = z.object({
   lighting: z.array(lightingSchema).default([]),
   // files a model needs, by the name the model uses for them
   resources: z.record(z.string(), assetSchema).default({}),
+  shaders: z.array(shaderSchema).default([]),
   warnings: z.array(z.string()).default([]),
   // approved in an earlier round, and the file has not changed since
   carried: z.boolean().default(false),
@@ -133,12 +194,6 @@ const imageAnchorSchema = z.object({
 });
 export type ImageAnchor = z.infer<typeof imageAnchorSchema>;
 
-const finite = z.number().finite();
-const vec2 = z.tuple([finite, finite]);
-const vec3 = z.tuple([finite, finite, finite]);
-export type Vec2 = z.infer<typeof vec2>;
-export type Vec3 = z.infer<typeof vec3>;
-
 // one spot on the surface, in the coordinates of the model file
 const sampleSchema = z.object({
   surface: z.number().int().nonnegative(),
@@ -146,6 +201,8 @@ const sampleSchema = z.object({
   position: vec3,
   normal: vec3,
   uv: vec2.nullable(),
+  // where it was seen, if a shader had moved it away from its position
+  shown: vec3.nullable().default(null),
   // how far it reaches around itself, as seen from its eye
   size: finite.positive(),
   eye: z.number().int().nonnegative(),
@@ -174,6 +231,8 @@ const modelAnchorSchema = z.object({
   eyes: z.array(vec3).min(1).max(MAX_SAMPLES),
   camera: cameraSchema,
   lighting: lightingSchema,
+  // in seconds, for shaders that move
+  time: finite.nullable().default(null),
 });
 export type ModelAnchor = z.infer<typeof modelAnchorSchema>;
 
@@ -204,13 +263,23 @@ const verdictSchema = z.object({
 });
 export type Verdict = z.infer<typeof verdictSchema>;
 
+const tuningSchema = z.object({
+  item: idSchema,
+  material: z.string().max(300),
+  uniform: z.string().max(100),
+  value: finite,
+});
+export type Tuning = z.infer<typeof tuningSchema>;
+
 export const draftSchema = z.object({
   verdicts: z.record(z.string().max(100), verdictSchema),
   comments: z.array(commentSchema).max(1000),
+  // shader values the user changed with a slider
+  tuning: z.array(tuningSchema).max(1000).default([]),
 });
 export type Draft = z.infer<typeof draftSchema>;
 
-export const EMPTY_DRAFT: Draft = { verdicts: {}, comments: [] };
+export const EMPTY_DRAFT: Draft = { verdicts: {}, comments: [], tuning: [] };
 
 const feedbackCommentSchema = z.object({
   id: z.string(),
@@ -246,6 +315,9 @@ export const feedbackSchema = outcomeSchema.extend({
           carried: z.boolean().default(false),
           // was approved in an earlier round, until the user changed their mind
           reversed: z.boolean().default(false),
+          tuned: z
+            .array(z.object({ material: z.string(), uniform: z.string(), from: finite, to: finite }))
+            .default([]),
         }),
       ),
     }),

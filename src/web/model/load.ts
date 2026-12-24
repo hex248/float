@@ -32,9 +32,13 @@ const draco = new DRACOLoader().setDecoderPath({
 
 // models ask for textures by their own names, which have to be turned into the names float stored them under.
 // anything else is refused, so a model cannot make the browser contact another server
-function createManager(item: Item, fileUrl: FileUrl, base: string): LoadingManager {
+export function createManager(item: Item, fileUrl: FileUrl): LoadingManager {
+  const base = fileUrl("");
   const manager = new LoadingManager();
-  const known = new Set([item.asset, ...Object.values(item.resources)].map(fileUrl));
+  const textures = item.shaders.flatMap(({ uniforms }) =>
+    Object.values(uniforms).flatMap((uniform) => ("texture" in uniform ? uniform.texture : [])),
+  );
+  const known = new Set([item.asset, ...Object.values(item.resources), ...textures].map(fileUrl));
   manager.setURLModifier((url) => {
     if (known.has(url) || url.startsWith("blob:") || url.startsWith("data:")) return url;
     const name = url.startsWith(base) ? url.slice(base.length) : url;
@@ -81,10 +85,8 @@ function removeFalseGlow(object: Object3D): Object3D {
   return object;
 }
 
-async function loadObject(item: Item, fileUrl: FileUrl): Promise<Object3D> {
+async function loadObject(item: Item, fileUrl: FileUrl, manager: LoadingManager): Promise<Object3D> {
   const url = fileUrl(item.asset);
-  const base = url.slice(0, url.lastIndexOf("/") + 1);
-  const manager = createManager(item, fileUrl, base);
   const extension = item.asset.slice(item.asset.lastIndexOf(".") + 1);
   switch (extension) {
     case "stl":
@@ -97,7 +99,7 @@ async function loadObject(item: Item, fileUrl: FileUrl): Promise<Object3D> {
       const loader = new OBJLoader(manager);
       const library = Object.keys(item.resources).find((name) => item.resources[name]?.endsWith(".mtl"));
       if (library) {
-        const materials = await new MTLLoader(manager).loadAsync(base + library);
+        const materials = await new MTLLoader(manager).loadAsync(fileUrl("") + library);
         materials.preload();
         loader.setMaterials(materials);
       }
@@ -135,8 +137,8 @@ function separateInstances(object: Object3D): void {
 }
 
 // the returned group turns the model upright for viewing. inside it, coordinates are those of the file
-export async function loadModel(item: Item, fileUrl: FileUrl): Promise<Group> {
-  const object = await loadObject(item, fileUrl);
+export async function loadModel(item: Item, fileUrl: FileUrl, manager: LoadingManager): Promise<Group> {
+  const object = await loadObject(item, fileUrl, manager);
   separateInstances(object);
   const isGltf = /\.gl(b|tf)$/.test(item.asset);
   object.traverse((child) => {

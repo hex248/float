@@ -1,4 +1,5 @@
 import {
+  BufferAttribute,
   DataTexture,
   FloatType,
   type Material,
@@ -6,6 +7,7 @@ import {
   type PerspectiveCamera,
   RGBAFormat,
   type Scene,
+  Vector3,
   type WebGLRenderer,
 } from "three";
 import { MAX_SAMPLES } from "../../core/surface.ts";
@@ -15,13 +17,23 @@ type Triple = [number, number, number];
 // all in world coordinates. `eye` is where the camera was when this spot was marked
 export type Spot = { position: Triple; normal: Triple; eye: Triple; size: number };
 
-const VERTEX = `
-  vMarkPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+// where the surface is before any shader moves it, so that marks stay on it however it moves
+const REST_ATTRIBUTE = "floatRest";
+
+function addRestPositions(mesh: Mesh): void {
+  if (mesh.geometry.hasAttribute(REST_ATTRIBUTE)) return;
+  const { count } = mesh.geometry.getAttribute("position");
+  const positions = new Float32Array(count * 3);
+  const position = new Vector3();
+  for (let index = 0; index < count; index++) {
+    mesh.getVertexPosition(index, position).toArray(positions, index * 3);
+  }
+  mesh.geometry.setAttribute(REST_ATTRIBUTE, new BufferAttribute(positions, 3));
+}
 
 // each spot covers what its patch of screen covered when it was marked, so slanted surfaces have no gaps
 const FRAGMENT = `
   vec3 facing = normalize(cross(dFdx(vMarkPosition), dFdy(vMarkPosition)));
-  if (dot(facing, cameraPosition - vMarkPosition) < 0.0) facing = -facing;
   bool isMarked = false;
   for (int index = 0; index < markCount; index++) {
     vec4 spot = texelFetch(markSpots, ivec2(index, 0), 0);
@@ -55,38 +67,35 @@ export class Highlighter {
   ) {}
 
   setMeshes(meshes: Mesh[]): void {
-    this.standIns = meshes.map((mesh) => ({
-      mesh,
-      materials: [mesh.material].flat().map((material) => this.createMaterial(material)),
-    }));
+    this.standIns = meshes.map((mesh) => {
+      addRestPositions(mesh);
+      return { mesh, materials: [mesh.material].flat().map((material) => this.createMaterial(material)) };
+    });
   }
 
   private createMaterial(source: Material): Material {
-    const material = createStandIn(source, {
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.uniforms);
-      shader.vertexShader = shader.vertexShader
-        .replace("void main() {", "varying vec3 vMarkPosition;\nvoid main() {")
-        .replace("#include <project_vertex>", `#include <project_vertex>${VERTEX}`);
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          "void main() {",
-          `uniform highp sampler2D markSpots;
+    return createStandIn(source, {
+      name: "float-highlight",
+      parameters: {
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      },
+      uniforms: this.uniforms,
+      vertex: {
+        head: `attribute vec3 ${REST_ATTRIBUTE};\nvarying vec3 vMarkPosition;`,
+        body: `  vMarkPosition = (modelMatrix * vec4(${REST_ATTRIBUTE}, 1.0)).xyz;`,
+      },
+      fragment: {
+        head: `uniform highp sampler2D markSpots;
           uniform int markCount;
           uniform float markOpacity;
-          varying vec3 vMarkPosition;
-          void main() {`,
-        )
-        .replace("#include <dithering_fragment>", FRAGMENT);
-    };
-    material.customProgramCacheKey = () => "float-highlight";
-    return material;
+          varying vec3 vMarkPosition;`,
+        body: FRAGMENT,
+      },
+    });
   }
 
   draw(camera: PerspectiveCamera, spots: Spot[], opacity: number): void {

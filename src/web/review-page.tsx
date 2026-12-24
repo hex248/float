@@ -1,8 +1,10 @@
 import { Box, ChevronRight, Columns2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { Draft, Group, Item, ReviewView, Round } from "../core/schema.ts";
+import type { Draft, Group, Item, ReviewView, Round, Tuning } from "../core/schema.ts";
+import { isSame } from "../core/tuning.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
+import { stopClock } from "./clock.ts";
 import {
   CommentComposer,
   CommentList,
@@ -13,7 +15,7 @@ import {
   hasContent,
   type NumberedComment,
 } from "./comments.tsx";
-import { INITIAL_LOOK, ItemStage, type Mark } from "./item-stage.tsx";
+import { createLook, ItemStage, type Mark } from "./item-stage.tsx";
 import { SubmitDialog } from "./submit-dialog.tsx";
 import { isTyping } from "./toolbar.tsx";
 import { Button, IconButton } from "./ui.tsx";
@@ -93,13 +95,13 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [comparing, setComparing] = useState(false);
-  const [look, setLook] = useState(INITIAL_LOOK);
+  const [look, setLook] = useState(createLook);
 
   function selectItem(itemId: string) {
     setSelectedId(itemId);
     setActiveKey(null);
     // the chosen lighting stays, so items can be compared under the same light
-    setLook((current) => ({ ...INITIAL_LOOK, lighting: current.lighting }));
+    setLook((current) => createLook(current.lighting));
     // a comment in progress stays with the item it was started on
     setComposer((current) => (hasContent(current) ? current : emptyComposer({ kind: "item", id: itemId })));
   }
@@ -153,8 +155,22 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
     const comment = among.find((entry) => entry.comment.key === key)?.comment;
     const anchor = comment?.anchor;
     if (!comment || anchor?.kind !== "model" || targetKey(comment.target) !== targetKey(itemTarget)) return;
-    setLook((current) => ({ ...current, camera: anchor.camera, lighting: anchor.lighting }));
+    setLook((current) => ({
+      ...current,
+      camera: anchor.camera,
+      lighting: anchor.lighting,
+      clock: anchor.time === null ? current.clock : stopClock(anchor.time),
+    }));
   }
+
+  const tune = (key: Omit<Tuning, "value">, value: number | null) =>
+    updateDraft((latest) => ({
+      ...latest,
+      tuning: [
+        ...latest.tuning.filter((entry) => !isSame(entry, key)),
+        ...(value === null ? [] : [{ ...key, value }]),
+      ],
+    }));
 
   const editComment = (key: string, text: string) =>
     updateDraft((latest) => ({
@@ -262,6 +278,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
                   fileUrl={(asset) => fileUrl(view.id, previous.round.number, "files", asset)}
                   title={`${previousItem.title}, round ${previous.round.number}`}
                   caption={`Round ${previous.round.number}`}
+                  tuning={previous.draft.tuning}
                   marks={marksOn(pastComments, item.id)}
                   activeKey={activeKey}
                   look={look}
@@ -276,6 +293,9 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
               fileUrl={(asset) => fileUrl(view.id, round.number, "files", asset)}
               title={item.title}
               caption={comparing && previousItem ? `Round ${round.number}` : undefined}
+              tuning={draft.tuning}
+              onTune={readOnly ? undefined : tune}
+              showTuning
               marks={marks}
               activeKey={composer.anchor ? "composer" : activeKey}
               look={look}

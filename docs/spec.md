@@ -54,9 +54,11 @@ surface, so it can be painted from several angles and does not depend on the mes
 - **Image:** PNG, JPG, WebP.
 - **Model:** GLB/glTF (recommended), OBJ, FBX, STL, PLY. Orbit, zoom, pan, and double-click to set the orbit centre.
   Studio, daylight, sunset, night and flat lighting. Models can only use files in their own folder. FBX shows a warning that materials may convert imperfectly.
-- **Shaders:** GLSL files and a list of uniforms, assigned by material name. GLSL and GLB materials only, no
+- **Shaders:** GLSL files and a list of uniforms, assigned by material name or `*`. GLSL and GLB materials only, no
   JavaScript materials. Selection runs the same vertex shader so clicks hit displaced surfaces. Uniforms with a
-  `min` and `max` get a slider, and the tuned values are part of the feedback.
+  `min` and `max` get a slider, and the tuned values are part of the feedback. An approval is for the tuned values, so
+  using them in the next round keeps it. Time, resolution and the light can be passed in automatically. Marks are kept
+  on the undisplaced mesh, so they follow the surface when a slider or the time moves it.
 - **Audio:** waveform timeline. WAV, MP3, OGG, FLAC.
 - **Video:** MP4 (H.264) and WebM.
 - Timed media share one timeline with play, loop, speed and frame stepping.

@@ -115,6 +115,9 @@ export function findUnexplained(draft: Draft, groups: Group[]): OpenPoint[] {
     const verdict = draft.verdicts[targetKey(target)];
     if (verdict?.decision !== "denied" || verdict.message) return false;
     const covered = [target, ...descendantsOf(groups, target)];
+    // moving a slider says what to change
+    const tuned = draft.tuning.map(({ item }): Target => ({ kind: "item", id: item }));
+    if (tuned.some((item) => covered.some((entry) => sameTarget(entry, item)))) return false;
     return !draft.comments.some((comment) => covered.some((entry) => sameTarget(entry, comment.target)));
   };
   const first = groups[0]?.items[0];

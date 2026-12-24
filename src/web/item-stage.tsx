@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { Anchor, Camera, Item, Lighting } from "../core/schema.ts";
+import type { Anchor, Camera, Item, Lighting, Tuning } from "../core/schema.ts";
+import { type Clock, startClock, stopClock } from "./clock.ts";
 import { type ImageMark, ImageStage, type ImageView } from "./image-stage.tsx";
 import type { FileUrl } from "./model/load.ts";
 import { type ModelMark, ModelStage } from "./model-stage.tsx";
@@ -7,8 +8,18 @@ import { type ModelMark, ModelStage } from "./model-stage.tsx";
 export type Mark = { key: string; label: string; anchor: Anchor };
 
 // how an item is being looked at. two stages that share this stay in step
-export type Look = { image: ImageView | null; camera: Camera | null; lighting: Lighting | null };
-export const INITIAL_LOOK: Look = { image: null, camera: null, lighting: null };
+export type Look = {
+  image: ImageView | null;
+  camera: Camera | null;
+  lighting: Lighting | null;
+  clock: Clock;
+};
+export const createLook = (lighting: Lighting | null = null): Look => ({
+  image: null,
+  camera: null,
+  lighting,
+  clock: startClock(),
+});
 
 type ItemStageProps = {
   item: Item;
@@ -20,6 +31,9 @@ type ItemStageProps = {
   onLook: (change: (look: Look) => Look) => void;
   caption?: string;
   actions?: ReactNode;
+  tuning: Tuning[];
+  onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
+  showTuning?: boolean;
   hideLighting?: boolean;
   pending?: Anchor | null;
   onMark?: (anchor: Anchor, capture: Promise<Blob> | null) => void;
@@ -59,7 +73,20 @@ export function ItemStage(props: ItemStageProps) {
         props.hideLighting ? undefined : (lighting) => onLook((latest) => ({ ...latest, lighting }))
       }
       pending={props.pending?.kind === "model" ? props.pending : null}
-      onMark={onMark}
+      clock={look.clock}
+      onClock={(clock) => onLook((latest) => ({ ...latest, clock }))}
+      tuning={props.tuning}
+      onTune={props.onTune}
+      showTuning={props.showTuning ?? false}
+      onMark={
+        onMark &&
+        ((anchor, capture) => {
+          // stays on the moment that was marked while the comment is written
+          const { time } = anchor;
+          if (time !== null) onLook((latest) => ({ ...latest, clock: stopClock(time) }));
+          onMark(anchor, capture);
+        })
+      }
     />
   );
 }

@@ -12,13 +12,16 @@ import {
   Scene,
   SphereGeometry,
   type Texture,
-  type Vector3,
+  Vector3,
   type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { Lighting } from "../../core/schema.ts";
+import type { Sunlight } from "./shaders.ts";
 
 type Rgb = [number, number, number];
+// about how bright the studio room is on average
+const ROOM: Rgb = [1, 1, 1];
 type Setup = {
   background: string;
   // strength of the light that comes from all around
@@ -136,6 +139,19 @@ export class LightingRig {
     camera.updateProjectionMatrix();
     this.sun.updateMatrixWorld();
     this.sun.target.updateMatrixWorld();
+  }
+
+  // roughly the same light, for shaders that do their own shading
+  describe(lighting: Lighting): Sunlight {
+    const { ambient, sky, sun } = SETUPS[lighting];
+    const { top, horizon, ground } = sky ?? { top: ROOM, horizon: ROOM, ground: ROOM };
+    const average = (channel: 0 | 1 | 2) =>
+      ((top[channel] + horizon[channel] * 2 + ground[channel]) / 4) * ambient;
+    return {
+      sunDirection: new Vector3(...(sun?.direction ?? [0, 1, 0])).normalize(),
+      sunColor: new Color(sun?.color ?? 0).multiplyScalar(sun?.intensity ?? 0),
+      ambientColor: new Color(average(0), average(1), average(2)),
+    };
   }
 
   dispose(): void {

@@ -4,6 +4,7 @@ import type {
   Draft,
   Feedback,
   FeedbackComment,
+  Item,
   Outcome,
   Review,
   Round,
@@ -11,6 +12,7 @@ import type {
   Target,
 } from "./schema.ts";
 import { describeSurface, summariseSurface, surfaceDetails } from "./surface.ts";
+import { applyTuning, asSlider } from "./tuning.ts";
 import { findPick, sameTarget, targetKey, verdictFor } from "./verdicts.ts";
 
 type BuildOptions = {
@@ -53,7 +55,8 @@ export function buildFeedback(options: BuildOptions): Feedback {
 
   const groups = round.groups.map((group) => {
     const pick = group.mode === "pick-one" ? findPick(draft, group) : undefined;
-    const items = group.items.map(({ id, title, source, carried }) => {
+    const items = group.items.map((item) => {
+      const { id, title, source, carried } = item;
       const result = outcome({ kind: "item", id });
       if (pick && pick.id !== id) result.verdict = "not picked";
       const own = draft.verdicts[`item:${id}`];
@@ -63,6 +66,7 @@ export function buildFeedback(options: BuildOptions): Feedback {
         source,
         carried: carried && !own,
         reversed: carried && own?.decision === "denied",
+        tuned: findTuned(item, draft),
         ...result,
       };
     });
@@ -86,6 +90,17 @@ export function buildFeedback(options: BuildOptions): Feedback {
     ),
     groups,
   };
+}
+
+function findTuned(item: Item, draft: Draft): Feedback["groups"][number]["items"][number]["tuned"] {
+  const tuned = applyTuning(item, draft.tuning);
+  return item.shaders.flatMap(({ material, uniforms }, index) =>
+    Object.entries(uniforms).flatMap(([uniform, before]) => {
+      const from = asSlider(before)?.value;
+      const to = asSlider(tuned[index]?.uniforms[uniform])?.value;
+      return from === undefined || to === undefined || from === to ? [] : [{ material, uniform, from, to }];
+    }),
+  );
 }
 
 export function shapeBounds(shape: Shape): { x: number; y: number; width: number; height: number } {
@@ -156,6 +171,10 @@ export function formatFeedback(feedback: Feedback): string {
         `### Item ${item.id}: ${item.title}`,
         "",
         `Source: ${item.source}`,
+        ...item.tuned.map(
+          ({ material, uniform, from, to }) =>
+            `Tuned: ${uniform} of ${JSON.stringify(material)} from ${from} to ${to}`,
+        ),
         ...outcomeLines(item, historyNote(item)),
       );
     }

@@ -7,7 +7,7 @@ import type { z } from "zod";
 import { UserError } from "./errors.ts";
 import { buildFeedback } from "./feedback.ts";
 import { sniffImage } from "./image.ts";
-import { collectResources, sniffModel } from "./model.ts";
+import { collectResources, type Resource, sniffModel } from "./model.ts";
 import {
   type Draft,
   draftSchema,
@@ -27,6 +27,8 @@ import {
   reviewSchema,
   roundSchema,
 } from "./schema.ts";
+import { collectShaders } from "./shader.ts";
+import { applyTuning, findSlider, isSame } from "./tuning.ts";
 import { findPick, verdictFor } from "./verdicts.ts";
 
 export function dataDir(): string {
@@ -63,21 +65,23 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   await rename(temporary, path);
 }
 
-type ItemFiles = Pick<Item, "asset" | "kind" | "lighting" | "resources" | "warnings">;
+type ItemFiles = Pick<Item, "asset" | "kind" | "lighting" | "resources" | "shaders" | "warnings">;
 
 // decides what an item is from its content, and adds every file it needs to `files`
 async function prepareItem(
   item: Manifest["groups"][number]["items"][number],
   source: string,
+  baseDir: string,
   bytes: Buffer,
   files: Map<string, Buffer>,
 ): Promise<ItemFiles> {
   const image = sniffImage(bytes);
   if (image) {
     if (item.lighting) throw new UserError(`${source} is an image, so it cannot have lighting`);
+    if (item.shaders) throw new UserError(`${source} is an image. Shaders need a model.`);
     const asset = `${item.id}.${image}`;
     files.set(asset, bytes);
-    return { asset, kind: "image", lighting: [], resources: {}, warnings: [] };
+    return { asset, kind: "image", lighting: [], resources: {}, shaders: [], warnings: [] };
   }
 
   const model = sniffModel(bytes, source);
@@ -88,14 +92,16 @@ async function prepareItem(
   }
   const asset = `${item.id}.${model}`;
   files.set(asset, bytes);
-  const { resources, warnings } = await collectResources(source, bytes, model);
-  const names = resources.map((resource, index) => {
-    const name = `${item.id}.r${index}.${resource.extension}`;
+  const store = (resource: Pick<Resource, "extension" | "bytes">) => {
+    const name = `${item.id}.r${files.size - 1}.${resource.extension}`;
     files.set(name, resource.bytes);
-    return [resource.uri, name] as const;
-  });
+    return name;
+  };
+  const { resources, materials, warnings } = await collectResources(source, bytes, model);
+  const names = resources.map((resource) => [resource.uri, store(resource)] as const);
+  const shaders = await collectShaders(item.shaders ?? {}, materials, baseDir, store);
   const lighting = item.lighting ?? [...LIGHTING];
-  return { asset, kind: "model", lighting, resources: Object.fromEntries(names), warnings };
+  return { asset, kind: "model", lighting, resources: Object.fromEntries(names), shaders, warnings };
 }
 
 // the cli and the server share this directory, so every write has to appear atomically
@@ -187,6 +193,8 @@ export class Store {
         : verdictFor(past.draft, past.round.groups, { kind: "item", id: itemId })?.decision === "approved";
     if (!isAccepted) return false;
     if (!isDeepStrictEqual(item.resources, next.resources) || item.asset !== next.asset) return false;
+    // applying the values the user chose is what they approved, so that does not count as a change
+    if (!isDeepStrictEqual(applyTuning(item, past.draft.tuning), next.shaders)) return false;
     const unchanged = await Promise.all(
       [...files].map(async ([asset, bytes]) =>
         bytes.equals(await readFile(join(this.roundDir(id, past.round.number), "files", asset))),
@@ -221,7 +229,7 @@ export class Store {
           throw new UserError(`Cannot read ${source}${isMissing(error) ? ": file not found" : ""}`);
         });
         const files = new Map<string, Buffer>();
-        const details = await prepareItem(item, source, bytes, files);
+        const details = await prepareItem(item, source, baseDir, bytes, files);
         for (const [asset, content] of files) await writeFile(join(dir, "files", asset), content);
         const carried =
           group.mode === "review" &&
@@ -372,6 +380,18 @@ export class Store {
     if (used.some((key) => !keys.has(key))) {
       throw new UserError("The review refers to something that is not in this round");
     }
+    const items = round.groups.flatMap((group) => group.items);
+    draft.tuning.forEach((entry, index) => {
+      const slider = findSlider(
+        items.find(({ id }) => id === entry.item),
+        entry.material,
+        entry.uniform,
+      );
+      const isRepeated = draft.tuning.findIndex((other) => isSame(other, entry)) !== index;
+      if (!slider || isRepeated || entry.value < slider.min || entry.value > slider.max) {
+        throw new UserError("The review has a value that does not fit its slider");
+      }
+    });
     for (const group of round.groups) {
       const decisions = group.items.flatMap(({ id }) => draft.verdicts[`item:${id}`]?.decision ?? []);
       const picks = decisions.filter((decision) => decision === "picked").length;

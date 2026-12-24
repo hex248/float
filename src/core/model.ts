@@ -7,7 +7,8 @@ export type ModelExtension = "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply";
 
 // a file the model needs, under the name the model uses for it
 export type Resource = { uri: string; extension: string; bytes: Buffer };
-type Collected = { resources: Resource[]; warnings: string[] };
+// materials is null when their names are only known once the browser has loaded the model
+type Collected = { resources: Resource[]; materials: string[] | null; warnings: string[] };
 
 const GLB_JSON_CHUNK = 0x4e4f534a;
 const UNSUPPORTED_EXTENSIONS: Record<string, string> = {
@@ -31,6 +32,7 @@ export function sniffModel(bytes: Buffer, path: string): ModelExtension | null {
 type Gltf = {
   buffers?: { uri?: string }[];
   images?: { uri?: string }[];
+  materials?: { name?: string }[];
   extensionsRequired?: string[];
 };
 
@@ -85,7 +87,8 @@ async function collectGltf(path: string, bytes: Buffer, extension: "glb" | "gltf
   };
   for (const { uri } of gltf.buffers ?? []) await add(uri, false);
   for (const { uri } of gltf.images ?? []) await add(uri, true);
-  return { resources: [...resources.values()], warnings: [] };
+  const materials = (gltf.materials ?? []).flatMap(({ name }) => name || []);
+  return { resources: [...resources.values()], materials, warnings: [] };
 }
 
 // obj files are often passed around without their materials, so gaps are reported rather than refused
@@ -113,7 +116,7 @@ async function collectObj(path: string, bytes: Buffer): Promise<Collected> {
       if (texture) await add(texture, sniffImage);
     }
   }
-  return { resources: [...resources.values()], warnings };
+  return { resources: [...resources.values()], materials: null, warnings };
 }
 
 export async function collectResources(
@@ -127,5 +130,5 @@ export async function collectResources(
     extension === "fbx"
       ? ["FBX materials may not look the same as in the original app, and only embedded textures are shown."]
       : [];
-  return { resources: [], warnings };
+  return { resources: [], materials: null, warnings };
 }

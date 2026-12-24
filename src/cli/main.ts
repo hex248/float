@@ -48,6 +48,9 @@ replies   answers comments from the previous round. status is fixed, partial or 
 Files are images (PNG, JPG, WebP) or models (GLB, glTF, OBJ, FBX, STL, PLY), relative to the manifest. GLB is best.
 A model item can list the lighting to offer, first one shown first: "lighting": ["studio", "sunset"].
 Choose from studio, daylight, sunset, night and flat. Without it, all are offered.
+It can also replace materials with GLSL shaders, by material name. A uniform with a min and max gets a slider:
+  "shaders": { "Steel": { "vertex": "a.vert", "fragment": "a.frag",
+    "uniforms": { "wear": { "value": 0.3, "min": 0, "max": 1 }, "t": { "auto": "time" } } } }
 
 Keep item ids the same between rounds, so versions can be compared. Approved items stay approved while their file is unchanged.
 Data is kept in ~/.local/share/float (FLOAT_DATA_DIR). The port is 4848 if free (FLOAT_PORT).`;

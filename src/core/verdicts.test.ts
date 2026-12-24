@@ -10,6 +10,7 @@ const item = (id: string): Item => ({
   kind: "image",
   lighting: [],
   resources: {},
+  shaders: [],
   warnings: [],
   carried: false,
 });

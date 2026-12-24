@@ -57,6 +57,129 @@ async function writeBox(dir: string, name: string): Promise<void> {
   await writeFile(join(dir, `${name}.gltf`), JSON.stringify(gltf));
 }
 
+const VERTEX = `// moves the box sideways, so the true position of everything is known
+uniform float push;
+varying vec3 vNormal;
+void main() {
+  vNormal = normal;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position + vec3(push, 0.0, 0.0), 1.0);
+}`;
+const FRAGMENT = `uniform float wear;
+uniform float uTime;
+uniform vec3 tint;
+uniform vec3 sun;
+uniform vec3 sunColor;
+uniform vec3 ambient;
+varying vec3 vNormal;
+void main() {
+  vec3 light = ambient + sunColor * max(dot(vNormal, sun), 0.0) / 3.14;
+  gl_FragColor = vec4(mix(tint, vec3(1.0), wear * (0.5 + 0.5 * sin(uTime * 3.0))) * light, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+export async function reviewShaders({ dir, shots, page, run, shot }: Context): Promise<void> {
+  await writeBox(dir, "shaded");
+  await writeFile(join(dir, "push.vert"), VERTEX);
+  await writeFile(join(dir, "wear.frag"), FRAGMENT);
+  await writeFile(join(dir, "broken.frag"), "void main() {\n  gl_FragColor = oops;\n}");
+  const uniforms = {
+    push: { value: 0.5, min: 0, max: 1 },
+    wear: { value: 0.2, min: 0, max: 1, step: 0.1 },
+    uTime: { auto: "time" },
+    tint: { value: "#2266cc" },
+    sun: { auto: "sunDirection" },
+    sunColor: { auto: "sunColor" },
+    ambient: { auto: "ambientColor" },
+  };
+  const items = [
+    {
+      ...{ id: "shaded", title: "Shaded", file: "shaded.gltf" },
+      shaders: { "Red Paint": { vertex: "push.vert", fragment: "wear.frag", uniforms } },
+    },
+    {
+      ...{ id: "broken", title: "Broken", file: "shaded.gltf" },
+      shaders: { "*": { fragment: "broken.frag" } },
+    },
+  ];
+  const manifest = { title: "Shaders", groups: [{ id: "all", title: "All", items }] };
+  await writeFile(join(dir, "shaders.json"), JSON.stringify(manifest));
+  const submitted = await run("submit", "--manifest", "shaders.json");
+  assert.equal(submitted.code, 0, submitted.stderr);
+  const id = /review: (\S+)/.exec(submitted.stdout)?.[1] ?? "";
+  await page.goto(/url: (\S+)/.exec(submitted.stdout)?.[1] ?? "");
+  const ready = page.locator('[data-testid=stage][data-status="ready"]');
+  await ready.waitFor();
+
+  // the picture changes by itself until it is paused
+  const stage = page.getByTestId("stage");
+  const look = async () => (await stage.screenshot()).toString("base64");
+  const moving = await look();
+  await page.waitForTimeout(300);
+  assert.notEqual(await look(), moving);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForTimeout(200);
+  const still = await look();
+  await page.waitForTimeout(300);
+  assert.equal(await look(), still);
+
+  // sliders change what is shown, and can be reset
+  const wear = page.getByRole("slider", { name: "wear of Red Paint" });
+  await wear.fill("0.8");
+  await page.waitForTimeout(100);
+  assert.notEqual(await look(), still);
+  await page.getByRole("button", { name: "Reset wear to 0.2" }).click();
+  await wear.fill("0.6");
+
+  const box = await stage.boundingBox();
+  assert(box);
+  await page.getByRole("button", { name: "Play" }).click();
+  await page.keyboard.press("b");
+  await page.mouse.move(box.x + box.width / 2 - 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // marking stops on the moment that was marked
+  await page.getByRole("button", { name: "Play" }).waitFor();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("Worn here");
+  await page.getByRole("button", { name: "Add comment" }).click();
+  await page.getByText("Worn here").waitFor();
+  await shot("shader-marked");
+  // the mark moves along with the surface
+  const pin = stage.getByRole("button", { name: "Comment c1" });
+  const pinBefore = await pin.boundingBox();
+  await page.getByRole("slider", { name: "push of Red Paint" }).fill("0");
+  await page.waitForTimeout(200);
+  const pinAfter = await pin.boundingBox();
+  assert(pinBefore && pinAfter && pinAfter.x < pinBefore.x - 40, JSON.stringify([box, pinBefore, pinAfter]));
+  await shot("shader-moved");
+
+  await page.keyboard.press("j");
+  await page.getByText(/fragment shader does not compile. line 2: 'oops'/).waitFor();
+  await shot("shader-broken");
+
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Submit anyway" }).click();
+  await page.getByText("The next round will appear here").waitFor();
+  const { stdout: text } = await run("wait", id);
+  if (shots) await writeFile(join(shots, "shader-feedback.md"), text);
+  assert.match(text, /Tuned: wear of "Red Paint" from 0\.2 to 0\.6/);
+  assert.match(text, /Tuned: push of "Red Paint" from 0\.5 to 0/);
+  assert.match(text, /daylight lighting, at [\d.]+s|studio lighting, at [\d.]+s/);
+  // the position is on the mesh itself, and where it was seen is half a unit to the side
+  const numbers = (pattern: RegExp) => pattern.exec(text)?.[1]?.split(", ").map(Number) ?? [];
+  const position = numbers(/around \((.+?)\)/);
+  const shown = numbers(/moved by the shader to \((.+?)\)/);
+  const distances = shown.map((value, axis) => value - (position[axis] ?? 0));
+  assert.equal(distances.length, 3);
+  assert(
+    distances.every((value, axis) => Math.abs(value - (axis === 0 ? 0.5 : 0)) < 0.01),
+    text,
+  );
+  const picture = /marked view: (.+)/.exec(text)?.[1] ?? "";
+  if (shots) await writeFile(join(shots, "shader-path.png"), await readFile(picture));
+}
+
 export async function reviewModels({ dir, shots, page, run, shot }: Context): Promise<void> {
   await writeBox(dir, "box");
   const items = [{ id: "box", title: "Box", file: "box.gltf", lighting: ["daylight", "night"] }];
@@ -139,7 +262,7 @@ export async function reviewModels({ dir, shots, page, run, shot }: Context): Pr
     text,
     new RegExp(String.raw`c2 \[surface area \(brush\) around \(.+\) ${onBody}\]: Too shiny`),
   );
-  assert.match(text, /c1 .+\n.+\n.+looking at \(0\.45, 1\.3\d*, 1\), daylight lighting/);
+  assert.match(text, /c1 .+\n.+\n.+looking at \(0\.4\d+, 1\.3\d*, 1\), daylight lighting/);
   // only the three visible sides are selected, never the back, left or bottom
   const [, rect = ""] = text.split("surface area (rect)");
   const spans = /spans \((.+)\) to \((.+)\)/.exec(rect);

@@ -82,10 +82,13 @@ const MAX_LISTED = 8;
 
 export function surfaceDetails(anchor: ModelAnchor): string[] {
   const { camera, lighting, samples, surfaces } = anchor;
-  const seen = `seen from ${formatVector(camera.position)} looking at ${formatVector(camera.target)}, ${lighting} lighting`;
+  const moment = anchor.time === null ? "" : `, at ${round(anchor.time)}s`;
+  const seen = `seen from ${formatVector(camera.position)} looking at ${formatVector(camera.target)}, ${lighting} lighting${moment}`;
+  const shown = findCenter(samples)?.shown;
+  const moved = shown ? [`moved by the shader to ${formatVector(shown)}`] : [];
   const [first] = samples;
   if (anchor.tool === "point" && first) {
-    return [`normal ${formatVector(first.normal)}, triangle ${first.triangle}`, seen];
+    return [`normal ${formatVector(first.normal)}, triangle ${first.triangle}`, ...moved, seen];
   }
   const { min, max } = boundsOf(samples.map(({ position }) => position));
   const regions = findUvRegions(samples);
@@ -102,6 +105,7 @@ export function surfaceDetails(anchor: ModelAnchor): string[] {
           `UV ${formatVector(bounds.min)} to ${formatVector(bounds.max)}${surfaces.length > 1 ? ` of ${nameSurface(anchor, surface)}` : ""}`,
       ),
     ),
+    ...moved,
     seen,
   ];
 }

@@ -1,12 +1,16 @@
-import { Brush, Hand, MapPin, Spline, Square } from "lucide-react";
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Camera, Item, Lighting, ModelAnchor } from "../core/schema.ts";
+import { Brush, Hand, MapPin, Pause, Play, Spline, Square } from "lucide-react";
+import { type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Camera, Item, Lighting, ModelAnchor, Tuning } from "../core/schema.ts";
 import { findCenter } from "../core/surface.ts";
+import { type Clock, readClock, startClock, stopClock } from "./clock.ts";
 import { LIGHTING_LABELS } from "./model/lighting.ts";
 import type { FileUrl } from "./model/load.ts";
+import { usesTime } from "./model/shaders.ts";
 import { type ModelTool, ModelViewer, type Position } from "./model/viewer.ts";
 import { Pin } from "./pin.tsx";
 import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
+import { TuningPanel } from "./tuning-panel.tsx";
+import { IconButton } from "./ui.tsx";
 
 const TOOLS: ToolOption<ModelTool>[] = [
   { tool: "navigate", label: "Move around, double-click to orbit a spot", shortcut: "v", icon: Hand },
@@ -31,6 +35,12 @@ type ModelStageProps = {
   lighting: Lighting;
   // left out when another stage beside this one controls it
   onLighting?: (lighting: Lighting) => void;
+  clock: Clock;
+  onClock: (clock: Clock) => void;
+  tuning: Tuning[];
+  onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
+  // the values are hidden when this is only here for comparison
+  showTuning: boolean;
   caption?: string;
   actions?: ReactNode;
   // the mark being commented on now, which the brush keeps adding to
@@ -70,6 +80,7 @@ function drawnArea(tool: ModelTool, trail: Position[], brushSize: number) {
 
 export function ModelStage(props: ModelStageProps) {
   const { item, fileUrl, marks, activeKey, view, onView, lighting, onLighting, pending, onMark } = props;
+  const { clock, onClock, tuning } = props;
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<ModelViewer>(null);
   const pins = useRef(new Map<string, HTMLButtonElement>());
@@ -90,7 +101,7 @@ export function ModelStage(props: ModelStageProps) {
     for (const { key, anchor } of latest.current.marks) {
       const pin = pins.current.get(key);
       const center = findCenter(anchor.samples);
-      const place = center && viewer.current?.locate(center.position);
+      const place = center && viewer.current?.locate(anchor, center);
       if (!pin || !place) continue;
       pin.style.transform = `translate(${place.x}px, ${place.y - 24}px)`;
       if (place.isHidden !== null) pin.style.opacity = place.isHidden ? "0.35" : "1";
@@ -131,8 +142,14 @@ export function ModelStage(props: ModelStageProps) {
 
   useEffect(() => viewer.current?.setLighting(lighting), [lighting]);
   useEffect(() => viewer.current?.setView(view), [view]);
+  useEffect(() => viewer.current?.setClock(clock), [clock]);
+  useEffect(() => viewer.current?.setTuning(tuning), [tuning]);
   useEffect(() => viewer.current?.setTool(tool), [tool]);
-  useEffect(() => viewer.current?.setMarks(marks, activeKey), [marks, activeKey]);
+  // before the browser paints, or a new pin would flash in the corner
+  useLayoutEffect(() => {
+    viewer.current?.setMarks(marks, activeKey);
+    placeLatestPins.current();
+  }, [marks, activeKey]);
 
   function toStage(event: PointerEvent | React.MouseEvent): Position {
     const box = container.current?.getBoundingClientRect();
@@ -180,6 +197,14 @@ export function ModelStage(props: ModelStageProps) {
         tools={onMark && { options: TOOLS, current: tool, onChange: setTool }}
         onFit={() => onView(null)}
       >
+        {usesTime(item) && (
+          <IconButton
+            label={clock.isPlaying ? "Pause" : "Play"}
+            onClick={() => onClock(clock.isPlaying ? stopClock(readClock(clock)) : startClock(clock.at))}
+          >
+            {clock.isPlaying ? <Pause size={16} /> : <Play size={16} />}
+          </IconButton>
+        )}
         {onLighting && (
           <select
             aria-label="Lighting"
@@ -253,6 +278,9 @@ export function ModelStage(props: ModelStageProps) {
               className="w-24 accent-mark"
             />
           </label>
+        )}
+        {props.showTuning && status === "ready" && (
+          <TuningPanel item={item} tuning={tuning} onTune={props.onTune} />
         )}
         {marks.map((mark) => (
           <Pin
