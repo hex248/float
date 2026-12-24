@@ -1,17 +1,18 @@
-import { Hand, type LucideIcon, MapPin, Maximize, Spline, Square } from "lucide-react";
+import { Hand, MapPin, Spline, Square } from "lucide-react";
 import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Anchor, Point, Shape } from "../core/schema.ts";
-import { IconButton } from "./ui.tsx";
+import type { ImageAnchor, Point, Shape } from "../core/schema.ts";
+import { Pin } from "./pin.tsx";
+import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
 
 type Tool = "navigate" | "point" | "rect" | "lasso";
 type Size = { width: number; height: number };
 type Transform = { scale: number; x: number; y: number };
 type Position = { x: number; y: number };
 // relative to the fitted image, so two stages can share it even if their images differ in size
-export type StageView = { zoom: number; centerX: number; centerY: number };
-export type Mark = { key: string; label: string; anchor: Anchor };
+export type ImageView = { zoom: number; centerX: number; centerY: number };
+export type ImageMark = { key: string; label: string; anchor: ImageAnchor };
 
-const TOOLS: { tool: Tool; label: string; shortcut: string; icon: LucideIcon }[] = [
+const TOOLS: ToolOption<Tool>[] = [
   { tool: "navigate", label: "Move around", shortcut: "v", icon: Hand },
   { tool: "point", label: "Comment on a point", shortcut: "p", icon: MapPin },
   { tool: "rect", label: "Comment on a rectangle", shortcut: "r", icon: Square },
@@ -24,14 +25,6 @@ const MIN_DRAG = 4;
 const MAX_LASSO_POINTS = 1000;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-export function isTyping(event: KeyboardEvent): boolean {
-  const { target } = event;
-  return (
-    target instanceof HTMLElement &&
-    (target.matches("input, textarea, select") || target.closest("dialog") !== null)
-  );
-}
 
 function fitTransform(stage: Size, image: Size): Transform {
   const margin = 32;
@@ -49,7 +42,7 @@ function fitTransform(stage: Size, image: Size): Transform {
   };
 }
 
-function toView(transform: Transform, stage: Size, image: Size): StageView {
+function toView(transform: Transform, stage: Size, image: Size): ImageView {
   return {
     zoom: transform.scale / fitTransform(stage, image).scale,
     centerX: (stage.width / 2 - transform.x) / (image.width * transform.scale),
@@ -57,7 +50,7 @@ function toView(transform: Transform, stage: Size, image: Size): StageView {
   };
 }
 
-function toTransform(view: StageView | null, stage: Size, image: Size): Transform {
+function toTransform(view: ImageView | null, stage: Size, image: Size): Transform {
   const fitted = fitTransform(stage, image);
   if (!view) return fitted;
   const scale = clamp(fitted.scale * view.zoom, MIN_SCALE, MAX_SCALE);
@@ -107,25 +100,25 @@ function pinPosition(shape: Shape, { scale, x, y }: Transform): Position {
   return { x: corner[0] * scale + x, y: corner[1] * scale + y };
 }
 
-type StageProps = {
+type ImageStageProps = {
   src: string;
   title: string;
-  marks: Mark[];
+  marks: ImageMark[];
   activeKey: string | null;
   // null fits the image to the stage
-  view: StageView | null;
-  onView: (view: StageView | null) => void;
+  view: ImageView | null;
+  onView: (view: ImageView | null) => void;
   caption?: string;
   actions?: ReactNode;
   // without this, the stage can only be looked at
-  onMark?: (anchor: Anchor) => void;
+  onMark?: (anchor: ImageAnchor) => void;
   onSelect: (key: string) => void;
 };
 
-export function Stage(props: StageProps) {
+export function ImageStage(props: ImageStageProps) {
   const { src, title, marks, activeKey, view, onView, onMark, onSelect } = props;
   const stage = useRef<HTMLDivElement>(null);
-  const [chosenTool, setTool] = useState<Tool>("point");
+  const [chosenTool, setTool] = useTool(TOOLS, "point");
   const [stageSize, setStageSize] = useState<Size | null>(null);
   const [image, setImage] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
@@ -181,10 +174,7 @@ export function Stage(props: StageProps) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") setTrail(null);
-      const match = TOOLS.find(({ shortcut }) => shortcut === event.key.toLowerCase());
-      if (match) setTool(match.tool);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -228,7 +218,7 @@ export function Stage(props: StageProps) {
     setTrail(null);
     const end = toImage(event);
     const shape = shapeFrom([...trail, end], image, transform.scale);
-    if (shape) onMark?.({ shape, image });
+    if (shape) onMark?.({ kind: "image", shape, image });
   }
 
   function shapeFrom(positions: Position[], size: Size, scale: number): Shape | null {
@@ -259,32 +249,16 @@ export function Stage(props: StageProps) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div
-        role="toolbar"
-        aria-label="Tools"
-        className="flex items-center gap-1 border-b border-line px-2 py-1"
+      <Toolbar
+        caption={props.caption}
+        tools={onMark && { options: TOOLS, current: tool, onChange: setTool }}
+        status={
+          image && transform && `${image.width} x ${image.height}, ${Math.round(transform.scale * 100)}%`
+        }
+        onFit={() => onView(null)}
       >
-        {props.caption && <span className="shrink-0 px-2 font-medium">{props.caption}</span>}
-        {onMark &&
-          TOOLS.map(({ tool: name, label, shortcut, icon: Icon }) => (
-            <IconButton
-              key={name}
-              label={`${label} (${shortcut.toUpperCase()})`}
-              aria-pressed={tool === name}
-              className={tool === name ? "bg-raised text-mark!" : ""}
-              onClick={() => setTool(name)}
-            >
-              <Icon size={17} />
-            </IconButton>
-          ))}
-        <span className="ml-auto min-w-0 truncate text-muted tabular-nums">
-          {image && transform && `${image.width} x ${image.height}, ${Math.round(transform.scale * 100)}%`}
-        </span>
-        <IconButton label="Fit to view (0)" onClick={() => onView(null)}>
-          <Maximize size={16} />
-        </IconButton>
         {props.actions}
-      </div>
+      </Toolbar>
       <div
         ref={stage}
         data-testid={onMark ? "stage" : "stage-read-only"}
@@ -339,17 +313,13 @@ export function Stage(props: StageProps) {
             {marks.map((mark) => {
               const position = pinPosition(mark.anchor.shape, transform);
               return (
-                <button
+                <Pin
                   key={mark.key}
-                  type="button"
-                  aria-label={`Comment ${mark.label}`}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => onSelect(mark.key)}
-                  className={`absolute top-0 left-0 flex h-6 min-w-6 items-center justify-center rounded-full rounded-bl-none border border-black bg-mark px-1.5 text-xs font-semibold text-black ${mark.key === activeKey ? "z-10 ring-2 ring-white" : ""}`}
+                  label={mark.label}
+                  isActive={mark.key === activeKey}
+                  onSelect={() => onSelect(mark.key)}
                   style={{ transform: `translate(${position.x}px, ${position.y - 24}px)` }}
-                >
-                  {mark.label}
-                </button>
+                />
               );
             })}
           </>

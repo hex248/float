@@ -1,7 +1,14 @@
 import { z } from "zod";
+import { MAX_SAMPLES } from "./surface.ts";
 
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
-export const ASSET_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}\.(png|jpg|webp)$/;
+// ".r0" and so on mark files that a model needs, so they cannot clash with another item's file
+export const ASSET_PATTERN =
+  /^[a-z0-9][a-z0-9-]{0,79}(\.r\d+)?\.(png|jpg|webp|glb|gltf|obj|fbx|stl|ply|bin|mtl)$/;
+
+export const LIGHTING = ["studio", "daylight", "sunset", "night", "flat"] as const;
+const lightingSchema = z.enum(LIGHTING);
+export type Lighting = z.infer<typeof lightingSchema>;
 
 const idSchema = z.string().regex(ID_PATTERN, "use lowercase letters, numbers and hyphens");
 const assetSchema = z.string().regex(ASSET_PATTERN);
@@ -30,7 +37,14 @@ export const manifestSchema = z
           title: titleSchema.optional(),
           mode: modeSchema.default("review"),
           items: z
-            .array(z.strictObject({ id: idSchema, title: titleSchema.optional(), file: z.string().min(1) }))
+            .array(
+              z.strictObject({
+                id: idSchema,
+                title: titleSchema.optional(),
+                file: z.string().min(1),
+                lighting: z.array(lightingSchema).min(1).optional(),
+              }),
+            )
             .min(1),
         }),
       )
@@ -67,6 +81,12 @@ const itemSchema = z.object({
   title: z.string(),
   source: z.string(),
   asset: assetSchema,
+  kind: z.enum(["image", "model"]).default("image"),
+  // the setups offered for a model, starting with the one shown first
+  lighting: z.array(lightingSchema).default([]),
+  // files a model needs, by the name the model uses for them
+  resources: z.record(z.string(), assetSchema).default({}),
+  warnings: z.array(z.string()).default([]),
   // approved in an earlier round, and the file has not changed since
   carried: z.boolean().default(false),
 });
@@ -106,10 +126,58 @@ const shapeSchema = z.discriminatedUnion("type", [
 ]);
 export type Shape = z.infer<typeof shapeSchema>;
 
-const anchorSchema = z.object({
+const imageAnchorSchema = z.object({
+  kind: z.literal("image").default("image"),
   shape: shapeSchema,
   image: z.object({ width: pixel.positive(), height: pixel.positive() }),
 });
+export type ImageAnchor = z.infer<typeof imageAnchorSchema>;
+
+const finite = z.number().finite();
+const vec2 = z.tuple([finite, finite]);
+const vec3 = z.tuple([finite, finite, finite]);
+export type Vec2 = z.infer<typeof vec2>;
+export type Vec3 = z.infer<typeof vec3>;
+
+// one spot on the surface, in the coordinates of the model file
+const sampleSchema = z.object({
+  surface: z.number().int().nonnegative(),
+  triangle: z.number().int().nonnegative(),
+  position: vec3,
+  normal: vec3,
+  uv: vec2.nullable(),
+  // how far it reaches around itself, as seen from its eye
+  size: finite.positive(),
+  eye: z.number().int().nonnegative(),
+});
+export type SurfaceSample = z.infer<typeof sampleSchema>;
+
+const cameraSchema = z.object({ position: vec3, target: vec3 });
+export type Camera = z.infer<typeof cameraSchema>;
+
+const modelAnchorSchema = z.object({
+  kind: z.literal("model"),
+  tool: z.enum(["point", "rect", "lasso", "brush"]),
+  surfaces: z
+    .array(
+      z.object({
+        node: z.number().int().nonnegative(),
+        mesh: z.string().max(300),
+        material: z.string().max(300).nullable(),
+      }),
+    )
+    .min(1)
+    .max(MAX_SAMPLES),
+  // an area is stored as spots spread evenly over it, which works however the camera moved while marking it
+  samples: z.array(sampleSchema).min(1).max(MAX_SAMPLES),
+  // where the camera was for each stroke
+  eyes: z.array(vec3).min(1).max(MAX_SAMPLES),
+  camera: cameraSchema,
+  lighting: lightingSchema,
+});
+export type ModelAnchor = z.infer<typeof modelAnchorSchema>;
+
+const anchorSchema = z.union([modelAnchorSchema, imageAnchorSchema]);
 export type Anchor = z.infer<typeof anchorSchema>;
 
 const targetSchema = z.discriminatedUnion("kind", [
@@ -125,6 +193,8 @@ const commentSchema = z.object({
   anchor: anchorSchema.nullable(),
   text: z.string().max(20_000),
   attachments: z.array(assetSchema).max(20),
+  // a picture of the marked model, taken when it was marked. images are drawn when submitting instead
+  capture: assetSchema.nullable().default(null),
 });
 export type Comment = z.infer<typeof commentSchema>;
 

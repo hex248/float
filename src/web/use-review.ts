@@ -5,6 +5,7 @@ import { renderMarkedView } from "./marked-view.ts";
 
 const SAVE_DELAY_MS = 300;
 const POLL_MS = 2000;
+const MAX_KEEPALIVE = 30_000;
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong");
 
@@ -55,8 +56,18 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
 
   useEffect(() => {
     const save = () => flush(true);
+    // browsers drop large requests from a closing page, so those need the page to stay a moment longer
+    const hold = (event: BeforeUnloadEvent) => {
+      if (!unsaved.current || JSON.stringify(unsaved.current.draft).length < MAX_KEEPALIVE) return;
+      event.preventDefault();
+      flush();
+    };
     addEventListener("pagehide", save);
-    return () => removeEventListener("pagehide", save);
+    addEventListener("beforeunload", hold);
+    return () => {
+      removeEventListener("pagehide", save);
+      removeEventListener("beforeunload", hold);
+    };
   }, [flush]);
 
   const isSent = Boolean(view?.sentAt);
@@ -79,7 +90,7 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
     if (!view) return;
     const marked = new Map<string, Blob>();
     for (const { key, anchor, target } of view.draft.comments) {
-      if (anchor && target.kind === "item") {
+      if (anchor?.kind === "image" && target.kind === "item") {
         marked.set(key, await renderMarkedView(imageUrl(view, target.id), anchor));
       }
     }

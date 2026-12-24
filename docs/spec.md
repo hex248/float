@@ -45,14 +45,15 @@ optional time.
 Image areas are a rect or a lasso. Model areas are a rect or lasso projected onto the visible surface, or a brush
 that paints on the surface.
 
-A model comment records world and local position, normal, mesh, material, triangle ids, UVs, camera, lighting and a
-marked screenshot. On animated models the mark follows the surface, and the nearest bone and pose are included.
+A model comment records position, normal, mesh, material, triangle ids, UVs, camera, lighting and a marked
+screenshot. Positions are in the coordinates of the file. An area is stored as up to 256 samples spread over the
+surface, so it can be painted from several angles and does not depend on the mesh staying the same. On animated models the mark follows the surface, and the nearest bone and pose are included.
 
 ## Viewers
 
 - **Image:** PNG, JPG, WebP.
 - **Model:** GLB/glTF (recommended), OBJ, FBX, STL, PLY. Orbit, zoom, pan, and double-click to set the orbit centre.
-  Several lighting setups. FBX shows a warning that materials may convert imperfectly.
+  Studio, daylight, sunset, night and flat lighting. Models can only use files in their own folder. FBX shows a warning that materials may convert imperfectly.
 - **Shaders:** GLSL files and a list of uniforms, assigned by material name. GLSL and GLB materials only, no
   JavaScript materials. Selection runs the same vertex shader so clicks hit displaced surfaces. Uniforms with a
   `min` and `max` get a slider, and the tuned values are part of the feedback.

@@ -2,10 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 import { UserError } from "./errors.ts";
 import { buildFeedback } from "./feedback.ts";
 import { sniffImage } from "./image.ts";
+import { collectResources, sniffModel } from "./model.ts";
 import {
   type Draft,
   draftSchema,
@@ -14,6 +16,8 @@ import {
   feedbackSchema,
   type Group,
   ID_PATTERN,
+  type Item,
+  LIGHTING,
   type Manifest,
   type PastRound,
   type Review,
@@ -57,6 +61,41 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(value, null, 2));
   await rename(temporary, path);
+}
+
+type ItemFiles = Pick<Item, "asset" | "kind" | "lighting" | "resources" | "warnings">;
+
+// decides what an item is from its content, and adds every file it needs to `files`
+async function prepareItem(
+  item: Manifest["groups"][number]["items"][number],
+  source: string,
+  bytes: Buffer,
+  files: Map<string, Buffer>,
+): Promise<ItemFiles> {
+  const image = sniffImage(bytes);
+  if (image) {
+    if (item.lighting) throw new UserError(`${source} is an image, so it cannot have lighting`);
+    const asset = `${item.id}.${image}`;
+    files.set(asset, bytes);
+    return { asset, kind: "image", lighting: [], resources: {}, warnings: [] };
+  }
+
+  const model = sniffModel(bytes, source);
+  if (!model) {
+    throw new UserError(
+      `${source} is not something float can show. It takes PNG, JPG, WebP, GLB, glTF, OBJ, FBX, STL and PLY.`,
+    );
+  }
+  const asset = `${item.id}.${model}`;
+  files.set(asset, bytes);
+  const { resources, warnings } = await collectResources(source, bytes, model);
+  const names = resources.map((resource, index) => {
+    const name = `${item.id}.r${index}.${resource.extension}`;
+    files.set(name, resource.bytes);
+    return [resource.uri, name] as const;
+  });
+  const lighting = item.lighting ?? [...LIGHTING];
+  return { asset, kind: "model", lighting, resources: Object.fromEntries(names), warnings };
 }
 
 // the cli and the server share this directory, so every write has to appear atomically
@@ -136,7 +175,8 @@ export class Store {
     id: string,
     past: PastRound,
     itemId: string,
-    bytes: Buffer,
+    next: ItemFiles,
+    files: Map<string, Buffer>,
   ): Promise<boolean> {
     const group = past.round.groups.find(({ items }) => items.some((item) => item.id === itemId));
     const item = group?.items.find((entry) => entry.id === itemId);
@@ -146,7 +186,13 @@ export class Store {
         ? findPick(past.draft, group) === item
         : verdictFor(past.draft, past.round.groups, { kind: "item", id: itemId })?.decision === "approved";
     if (!isAccepted) return false;
-    return bytes.equals(await readFile(join(this.roundDir(id, past.round.number), "files", item.asset)));
+    if (!isDeepStrictEqual(item.resources, next.resources) || item.asset !== next.asset) return false;
+    const unchanged = await Promise.all(
+      [...files].map(async ([asset, bytes]) =>
+        bytes.equals(await readFile(join(this.roundDir(id, past.round.number), "files", asset))),
+      ),
+    );
+    return unchanged.every(Boolean);
   }
 
   private async createStaging(): Promise<string> {
@@ -174,17 +220,14 @@ export class Store {
         const bytes = await readFile(source).catch((error) => {
           throw new UserError(`Cannot read ${source}${isMissing(error) ? ": file not found" : ""}`);
         });
-        const extension = sniffImage(bytes);
-        if (!extension) {
-          throw new UserError(`${source} is not a PNG, JPG or WebP. This version only reviews images.`);
-        }
-        const asset = `${item.id}.${extension}`;
-        await writeFile(join(dir, "files", asset), bytes);
+        const files = new Map<string, Buffer>();
+        const details = await prepareItem(item, source, bytes, files);
+        for (const [asset, content] of files) await writeFile(join(dir, "files", asset), content);
         const carried =
           group.mode === "review" &&
           previous !== undefined &&
-          (await this.isStillApproved(previous.reviewId, previous.past, item.id, bytes));
-        items.push({ id: item.id, title: item.title ?? basename(source), source, asset, carried });
+          (await this.isStillApproved(previous.reviewId, previous.past, item.id, details, files));
+        items.push({ id: item.id, title: item.title ?? basename(source), source, ...details, carried });
       }
       groups.push({ id: group.id, title: group.title ?? group.id, mode: group.mode, items });
     }
@@ -275,7 +318,8 @@ export class Store {
     this.assertTargetsExist(round, draft);
 
     const attachments = new Set(await readdir(join(dir, "attachments")));
-    if (draft.comments.some((comment) => comment.attachments.some((asset) => !attachments.has(asset)))) {
+    const used = draft.comments.flatMap(({ attachments, capture }) => [...attachments, capture ?? []].flat());
+    if (used.some((asset) => !attachments.has(asset))) {
       throw new UserError("An attachment is missing");
     }
 
@@ -296,7 +340,8 @@ export class Store {
       firstComment: await this.firstComment(id, number),
       submittedAt: new Date().toISOString(),
       attachmentPath: (asset) => join(dir, "attachments", asset),
-      markedPath: (key) => markedPaths.get(key) ?? null,
+      markedPath: ({ key, capture }) =>
+        capture ? join(dir, "attachments", capture) : (markedPaths.get(key) ?? null),
     });
     await writeJson(join(dir, "draft.json"), draft);
 

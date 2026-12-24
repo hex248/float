@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { type Draft, EMPTY_DRAFT, type Group, type Verdict } from "./schema.ts";
+import { type Draft, EMPTY_DRAFT, type Group, type Item, type Verdict } from "./schema.ts";
 import { canJudge, findPick, findUndecided, findUnexplained, setVerdict, verdictFor } from "./verdicts.ts";
 
-const item = (id: string) => ({ id, title: id, source: `/${id}.png`, asset: `${id}.png`, carried: false });
+const item = (id: string): Item => ({
+  id,
+  title: id,
+  source: `/${id}.png`,
+  asset: `${id}.png`,
+  kind: "image",
+  lighting: [],
+  resources: {},
+  warnings: [],
+  carried: false,
+});
 const groups: Group[] = [
   { id: "one", title: "One", mode: "review", items: [item("a"), item("b")] },
   { id: "two", title: "Two", mode: "review", items: [item("c")] },
@@ -101,7 +111,7 @@ describe("carried approval", () => {
 test("a denial needs a message, or a comment on it or something inside it", () => {
   const blank: Verdict = { decision: "denied", message: "" };
   const comment = (target: typeof a | typeof one) => [
-    { key: crypto.randomUUID(), target, anchor: null, text: "x", attachments: [] },
+    { key: crypto.randomUUID(), target, anchor: null, text: "x", attachments: [], capture: null },
   ];
   const titles = (draft: Draft) => findUnexplained(draft, groups).map(({ title }) => title);
   const item = setVerdict(EMPTY_DRAFT, groups, a, blank);

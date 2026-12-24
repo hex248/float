@@ -1,7 +1,7 @@
 ---
 
 name: float
-description: Show the user images for review with the `flo` CLI and get back precise feedback, with pixel locations, marked-up views, reference images and approve/deny verdicts. Use when you have made or changed something visual (renders, sprites, textures, icons, UI screenshots, generated images) and want the user's opinion, or when they ask to review, compare or iterate on visuals.
+description: Show the user images and 3D models for review with the `flo` CLI and get back precise feedback, with pixel or surface locations, marked-up views, reference images and approve/deny verdicts. Use when you have made or changed something visual (renders, 3D models, sprites, textures, icons, UI screenshots, generated images) and want the user's opinion, or when they ask to review, compare or iterate on visuals.
 ---
 
 # float
@@ -44,7 +44,8 @@ To name and group them, write a manifest. File paths are relative to it:
 }
 ```
 
-- Files must be PNG, JPG or WebP. For models, video or audio, submit still renders or screenshots.
+- Files must be images (PNG, JPG, WebP) or models (GLB, glTF, OBJ, FBX, STL, PLY). For video or audio, submit
+  stills. Animated models are shown in their rest pose.
 - Ids use lowercase letters, numbers and hyphens. Item ids are unique across the manifest. Keep the same id for the
   same thing in every round.
 - Group things the user will judge together.
@@ -56,6 +57,19 @@ To name and group them, write a manifest. File paths are relative to it:
 - After a pick-one group is settled, drop the alternatives that were not picked and move the picked item to a
   normal group.
 - A new round is refused until the user has submitted the current one.
+
+### Models
+
+Submit the model itself rather than renders of it, so the user can turn it around and mark its surface.
+
+- Use GLB when you have the choice. FBX and OBJ often lose material settings. Export a `.blend` to GLB first.
+- Textures and buffers in separate files must be in the model's folder or below it. They are copied too.
+- KTX2 textures are not supported. Draco and Meshopt compression are.
+- Give meshes and materials clear names, since comments refer to them.
+- The user can switch between `studio`, `daylight`, `sunset`, `night` and `flat` lighting. `flat` shows textures
+  without shading. To offer only some, or choose which comes first, add it to the item:
+  `{ "id": "sword", "file": "sword.glb", "lighting": ["sunset", "studio"] }`
+- Pass on any warnings that `flo submit` prints if they affect what the user will see.
 
 ### Replying to comments
 
@@ -102,6 +116,21 @@ Message: Close, but the seam is distracting
 - Open every marked view and attachment before changing anything. The marked view shows the spot in yellow. An
   attachment is usually a reference for what the user wants.
 - Pixels count from the top left of the submitted image.
+- Comments on models look like this:
+
+  ```
+  - c9 [surface area (brush) around (0.51, 1.14, 1) on mesh "Blade", material "Steel"]: Too shiny
+    - spans (0.118, 0.943, 0.0325) to (1, 1.32, 1)
+    - UV (0.559, 0.546) to (0.755, 0.627)
+    - seen from (5.13, 2.69, 2.72) looking at (0, 1, 0), daylight lighting
+    - marked view: /.../attachments/e538.png
+  ```
+
+  - Positions are in the file's own coordinates and units, with the transforms of its nodes applied. glTF is Y up,
+    so its (x, y, z) is (x, -z, y) in Blender.
+  - UVs are as stored in the file. V runs down from the top of the texture in glTF, and up from the bottom in OBJ
+    and FBX. An area across a seam has several UV ranges.
+  - Only surfaces the user could see are included. Look at the marked view to judge what they meant.
 - Comments can also be on a group or, at the top, on everything.
 - `approved` can still come with comments. Address them, but do not rework the rest of that item.
 - `denied` needs another draft. The message can be blank, so look at the comments. If there is no message and no
@@ -114,6 +143,7 @@ Message: Close, but the seam is distracting
 - `mixed` means the things inside have different verdicts.
 - Comment ids are unique within the review. Use them in your replies.
 
-`--json` gives the same feedback as JSON, including every lasso point.
+`--json` gives the same feedback as JSON, including every lasso point, and the position, normal, UV and triangle of
+each sample in a marked model area.
 
 `flo --help` lists the remaining commands.

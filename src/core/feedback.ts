@@ -1,5 +1,6 @@
 import type {
   Anchor,
+  Comment,
   Draft,
   Feedback,
   FeedbackComment,
@@ -9,6 +10,7 @@ import type {
   Shape,
   Target,
 } from "./schema.ts";
+import { describeSurface, summariseSurface, surfaceDetails } from "./surface.ts";
 import { findPick, sameTarget, targetKey, verdictFor } from "./verdicts.ts";
 
 type BuildOptions = {
@@ -18,7 +20,7 @@ type BuildOptions = {
   firstComment: number;
   submittedAt: string;
   attachmentPath: (asset: string) => string;
-  markedPath: (commentKey: string) => string | null;
+  markedPath: (comment: Comment) => string | null;
 };
 
 export function buildFeedback(options: BuildOptions): Feedback {
@@ -31,7 +33,7 @@ export function buildFeedback(options: BuildOptions): Feedback {
             id: `c${firstComment + index}`,
             text: comment.text,
             anchor: comment.anchor,
-            markedView: comment.anchor && options.markedPath(comment.key),
+            markedView: comment.anchor && options.markedPath(comment),
             attachments: comment.attachments.map(options.attachmentPath),
           }
         : [],
@@ -96,15 +98,20 @@ export function shapeBounds(shape: Shape): { x: number; y: number; width: number
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-export function describeShape(shape: Shape): string {
+function describeShape(shape: Shape): string {
   if (shape.type === "point") return `point at pixel (${shape.x}, ${shape.y})`;
   const { x, y, width, height } = shapeBounds(shape);
   const name = shape.type === "rect" ? "rect" : "lasso, bounds";
   return `${name} (${x}, ${y}) to (${x + width}, ${y + height})`;
 }
 
-function describeAnchor({ shape, image }: Anchor): string {
-  return `${describeShape(shape)} of ${image.width}x${image.height}`;
+export function summariseAnchor(anchor: Anchor): string {
+  return anchor.kind === "model" ? summariseSurface(anchor) : describeShape(anchor.shape);
+}
+
+function describeAnchor(anchor: Anchor): string {
+  if (anchor.kind === "model") return describeSurface(anchor);
+  return `${describeShape(anchor.shape)} of ${anchor.image.width}x${anchor.image.height}`;
 }
 
 function indent(text: string, spaces: number): string {
@@ -114,6 +121,7 @@ function indent(text: string, spaces: number): string {
 function commentLines(comments: FeedbackComment[]): string[] {
   return comments.flatMap((comment) => [
     `- ${comment.id}${comment.anchor ? ` [${describeAnchor(comment.anchor)}]` : ""}: ${indent(comment.text || "(no text, see attachments)", 2)}`,
+    ...(comment.anchor?.kind === "model" ? surfaceDetails(comment.anchor).map((line) => `  - ${line}`) : []),
     ...(comment.markedView ? [`  - marked view: ${comment.markedView}`] : []),
     ...comment.attachments.map((path) => `  - attachment: ${path}`),
   ]);

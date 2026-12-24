@@ -1,5 +1,5 @@
 import { shapeBounds } from "../core/feedback.ts";
-import type { Anchor } from "../core/schema.ts";
+import type { ImageAnchor } from "../core/schema.ts";
 
 const MIN_CROP = 480;
 const MAX_OUTPUT = 1600;
@@ -16,7 +16,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 }
 
 // a crop around the mark with some context, scaled so that the agent can see it clearly
-export async function renderMarkedView(url: string, { shape }: Anchor): Promise<Blob> {
+export async function renderMarkedView(url: string, { shape }: ImageAnchor): Promise<Blob> {
   const image = await loadImage(url);
   const { naturalWidth, naturalHeight } = image;
   const bounds = shapeBounds(shape);

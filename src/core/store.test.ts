@@ -20,6 +20,7 @@ const comment = (change: Partial<Comment>): Comment => ({
   anchor: null,
   text: "",
   attachments: [],
+  capture: null,
   ...change,
 });
 
@@ -46,6 +47,7 @@ describe("store", () => {
     const marked = comment({
       target: { kind: "item", id: "blade" },
       anchor: {
+        kind: "image",
         shape: { type: "rect", x: 10, y: 20, width: 30, height: 40 },
         image: { width: 100, height: 200 },
       },
@@ -151,7 +153,7 @@ describe("store", () => {
 
   test("rejects files that are not images and leaves nothing behind", async () => {
     await writeFile(join(dir, "blade.png"), "not an image");
-    expect(store.createReview(manifest, dir)).rejects.toThrow("is not a PNG, JPG or WebP");
+    expect(store.createReview(manifest, dir)).rejects.toThrow("is not something float can show");
     expect(await store.list()).toEqual([]);
   });
 
@@ -174,6 +176,6 @@ test("the manifest rejects repeated item ids and unsupported fields", () => {
     }),
   ).toBe(false);
   expect(parse({ title: "x", groups: [{ id: "one", mode: "pick-one", items }] })).toBe(false);
-  const withLighting = [{ id: "a", file: "a.png", lighting: ["studio"] }];
-  expect(parse({ title: "x", groups: [{ id: "one", items: withLighting }] })).toBe(false);
+  const withShaders = [{ id: "a", file: "a.glb", shaders: {} }];
+  expect(parse({ title: "x", groups: [{ id: "one", items: withShaders }] })).toBe(false);
 });

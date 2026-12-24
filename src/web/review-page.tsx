@@ -1,8 +1,8 @@
-import { ChevronRight, Columns2 } from "lucide-react";
+import { Box, ChevronRight, Columns2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { Anchor, Draft, Group, Item, ReviewView, Round } from "../core/schema.ts";
+import type { Draft, Group, Item, ReviewView, Round } from "../core/schema.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
-import { fileUrl } from "./api.ts";
+import { fileUrl, uploadAttachment } from "./api.ts";
 import {
   CommentComposer,
   CommentList,
@@ -13,8 +13,9 @@ import {
   hasContent,
   type NumberedComment,
 } from "./comments.tsx";
-import { isTyping, type Mark, Stage, type StageView } from "./stage.tsx";
+import { INITIAL_LOOK, ItemStage, type Mark } from "./item-stage.tsx";
 import { SubmitDialog } from "./submit-dialog.tsx";
+import { isTyping } from "./toolbar.tsx";
 import { Button, IconButton } from "./ui.tsx";
 import { useReview } from "./use-review.ts";
 import { createUuid } from "./uuid.ts";
@@ -92,12 +93,13 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [comparing, setComparing] = useState(false);
-  const [stageView, setStageView] = useState<StageView | null>(null);
+  const [look, setLook] = useState(INITIAL_LOOK);
 
   function selectItem(itemId: string) {
     setSelectedId(itemId);
     setActiveKey(null);
-    setStageView(null);
+    // the chosen lighting stays, so items can be compared under the same light
+    setLook((current) => ({ ...INITIAL_LOOK, lighting: current.lighting }));
     // a comment in progress stays with the item it was started on
     setComposer((current) => (hasContent(current) ? current : emptyComposer({ kind: "item", id: itemId })));
   }
@@ -107,7 +109,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "0") setStageView(null);
+      if (event.key === "0") setLook((current) => ({ ...current, image: null, camera: null }));
       if (event.key === "c" && previousItem) setComparing(!comparing);
       const step = event.key === "j" ? 1 : event.key === "k" ? -1 : 0;
       const next = items[items.findIndex(({ item }) => item.id === selected?.item.id) + step];
@@ -131,16 +133,27 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
     marks.push({ key: "composer", label: "New", anchor: composer.anchor });
   }
 
-  function addComment() {
+  async function addComment() {
     const key = createUuid();
     const { target, anchor, attachments } = composer;
     const text = composer.text.trim();
+    const picture = await composer.capture;
+    const capture = picture && (await uploadAttachment(view.id, round.number, picture)).asset;
     updateDraft((latest) => ({
       ...latest,
-      comments: [...latest.comments, { key, target, anchor, text, attachments }],
+      comments: [...latest.comments, { key, target, anchor, text, attachments, capture }],
     }));
     setComposer(emptyComposer(itemTarget));
     setActiveKey(key);
+  }
+
+  // a mark on a model may be out of view, so this goes back to how it was seen
+  function openComment(key: string, among: NumberedComment[]) {
+    setActiveKey(key);
+    const comment = among.find((entry) => entry.comment.key === key)?.comment;
+    const anchor = comment?.anchor;
+    if (!comment || anchor?.kind !== "model" || targetKey(comment.target) !== targetKey(itemTarget)) return;
+    setLook((current) => ({ ...current, camera: anchor.camera, lighting: anchor.lighting }));
   }
 
   const editComment = (key: string, text: string) =>
@@ -243,32 +256,37 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
           <div className="flex min-h-0 flex-1 max-lg:flex-col">
             {comparing && previous && previousItem && (
               <div className="flex min-h-0 min-w-0 flex-1 border-r border-line">
-                <Stage
+                <ItemStage
                   key={item.id}
-                  src={imageUrl(view.id, previous.round, previousItem)}
+                  item={previousItem}
+                  fileUrl={(asset) => fileUrl(view.id, previous.round.number, "files", asset)}
                   title={`${previousItem.title}, round ${previous.round.number}`}
                   caption={`Round ${previous.round.number}`}
                   marks={marksOn(pastComments, item.id)}
                   activeKey={activeKey}
-                  view={stageView}
-                  onView={setStageView}
+                  look={look}
+                  onLook={setLook}
                   onSelect={setActiveKey}
                 />
               </div>
             )}
-            <Stage
+            <ItemStage
               key={item.id}
-              src={itemUrl(view, item.id)}
+              item={item}
+              fileUrl={(asset) => fileUrl(view.id, round.number, "files", asset)}
               title={item.title}
               caption={comparing && previousItem ? `Round ${round.number}` : undefined}
               marks={marks}
               activeKey={composer.anchor ? "composer" : activeKey}
-              view={stageView}
-              onView={setStageView}
+              look={look}
+              onLook={setLook}
+              hideLighting={comparing && previousItem !== undefined && previousItem !== null}
+              pending={targetKey(composer.target) === targetKey(itemTarget) ? composer.anchor : null}
               onMark={
                 readOnly
                   ? undefined
-                  : (anchor: Anchor) => setComposer((current) => ({ ...current, target: itemTarget, anchor }))
+                  : (anchor, capture) =>
+                      setComposer((current) => ({ ...current, target: itemTarget, anchor, capture }))
               }
               onSelect={setActiveKey}
               actions={
@@ -319,7 +337,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
               round={round.number}
               sections={sections}
               activeKey={activeKey}
-              onSelect={setActiveKey}
+              onSelect={(key) => openComment(key, comments)}
               {...(readOnly ? {} : { onEdit: editComment, onDelete: deleteComment })}
             />
             {previous && pastSections.length > 0 && (
@@ -334,7 +352,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
                   activeKey={activeKey}
                   replies={replies}
                   onSelect={(key) => {
-                    setActiveKey(key);
+                    openComment(key, pastComments);
                     if (previousItem) setComparing(true);
                   }}
                 />
@@ -396,12 +414,18 @@ function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; on
       onClick={props.onSelect}
       className="flex min-w-0 flex-1 items-center gap-3 rounded p-1.5 text-left"
     >
-      <img
-        src={itemUrl(view, item.id)}
-        alt=""
-        loading="lazy"
-        className="checkerboard size-11 shrink-0 rounded-sm object-contain"
-      />
+      {item.kind === "image" ? (
+        <img
+          src={itemUrl(view, item.id)}
+          alt=""
+          loading="lazy"
+          className="checkerboard size-11 shrink-0 rounded-sm object-contain"
+        />
+      ) : (
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-sm bg-stage text-muted">
+          <Box size={20} />
+        </span>
+      )}
       <span className="min-w-0 flex-1">
         <span className="block truncate">{item.title}</span>
         <span className="flex gap-2 text-xs text-muted">

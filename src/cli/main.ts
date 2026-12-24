@@ -10,10 +10,10 @@ import { type Feedback, type Manifest, manifestSchema } from "../core/schema.ts"
 import { dataDir, Store, slugify } from "../core/store.ts";
 import { ensureServer, reviewUrl, serve, stopServer } from "../server/daemon.ts";
 
-const HELP = `flo: submit visuals for review and get precise feedback back
+const HELP = `flo: submit images and 3D models for review and get precise feedback back
 
 usage:
-  flo submit <images...> [--title TEXT] [--review ID] [--host HOST]
+  flo submit <files...> [--title TEXT] [--review ID] [--host HOST]
   flo submit --manifest FILE [--review ID] [--host HOST]
   flo wait ID [--timeout SECONDS] [--json]
   flo feedback ID [--round N] [--json]
@@ -45,8 +45,11 @@ manifest:
 mode      "review" (default) judges each item. "pick-one" asks the user to choose between alternatives
 replies   answers comments from the previous round. status is fixed, partial or declined
 
-Files are PNG, JPG or WebP, relative to the manifest. Keep item ids the same between rounds,
-so versions can be compared. Approved items stay approved while their file is unchanged.
+Files are images (PNG, JPG, WebP) or models (GLB, glTF, OBJ, FBX, STL, PLY), relative to the manifest. GLB is best.
+A model item can list the lighting to offer, first one shown first: "lighting": ["studio", "sunset"].
+Choose from studio, daylight, sunset, night and flat. Without it, all are offered.
+
+Keep item ids the same between rounds, so versions can be compared. Approved items stay approved while their file is unchanged.
 Data is kept in ~/.local/share/float (FLOAT_DATA_DIR). The port is 4848 if free (FLOAT_PORT).`;
 
 const store = new Store(dataDir());
@@ -86,7 +89,7 @@ function manifestFromFiles(files: string[], title: string | undefined): Manifest
     used.add(id);
     return { id, file };
   });
-  const name = title ?? (files.length === 1 ? basename(files[0] ?? "") : `${files.length} images`);
+  const name = title ?? (files.length === 1 ? basename(files[0] ?? "") : `${files.length} files`);
   return manifestSchema.parse({ title: name, groups: [{ id: "items", title: "Items", items }] });
 }
 
@@ -127,6 +130,9 @@ async function submit(args: string[]): Promise<void> {
 
   // printed first, so the id is not lost if the server fails to start
   console.log(`review: ${review.id}\nround: ${round.number}`);
+  for (const item of round.groups.flatMap((group) => group.items)) {
+    for (const warning of item.warnings) console.log(`warning, ${item.id}: ${warning}`);
+  }
   if (unanswered.length > 0) console.log(`comments without a reply: ${unanswered.join(", ")}`);
   const server = await ensureServer(store, values.host);
   console.log(`url: ${await reviewUrl(store, server, review.id)}`);
