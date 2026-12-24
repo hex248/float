@@ -36,11 +36,17 @@ manifest:
     "groups": [{
       "id": "marks",
       "title": "Logo marks",
+      "mode": "review",
       "items": [{ "id": "wave", "title": "Wave", "file": "wave.png" }]
-    }]
+    }],
+    "replies": [{ "comment": "c4", "status": "fixed", "note": "Softened the edge" }]
   }
 
-Files are PNG, JPG or WebP, relative to the manifest. Keep item ids the same between rounds.
+mode      "review" (default) judges each item. "pick-one" asks the user to choose between alternatives
+replies   answers comments from the previous round. status is fixed, partial or declined
+
+Files are PNG, JPG or WebP, relative to the manifest. Keep item ids the same between rounds,
+so versions can be compared. Approved items stay approved while their file is unchanged.
 Data is kept in ~/.local/share/float (FLOAT_DATA_DIR). The port is 4848 if free (FLOAT_PORT).`;
 
 const store = new Store(dataDir());
@@ -115,12 +121,13 @@ async function submit(args: string[]): Promise<void> {
     manifest = manifestFromFiles(positionals, title);
   }
 
-  const { review, round } = values.review
+  const { review, round, unanswered } = values.review
     ? await store.addRound(values.review, manifest, baseDir)
-    : await store.createReview(manifest, baseDir);
+    : { ...(await store.createReview(manifest, baseDir)), unanswered: [] };
 
   // printed first, so the id is not lost if the server fails to start
   console.log(`review: ${review.id}\nround: ${round.number}`);
+  if (unanswered.length > 0) console.log(`comments without a reply: ${unanswered.join(", ")}`);
   const server = await ensureServer(store, values.host);
   console.log(`url: ${await reviewUrl(store, server, review.id)}`);
   console.log(`\nShare the url with the user, then run: flo wait ${review.id}`);

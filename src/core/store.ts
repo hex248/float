@@ -15,6 +15,7 @@ import {
   type Group,
   ID_PATTERN,
   type Manifest,
+  type PastRound,
   type Review,
   type ReviewSummary,
   type ReviewView,
@@ -22,6 +23,7 @@ import {
   reviewSchema,
   roundSchema,
 } from "./schema.ts";
+import { findPick, verdictFor } from "./verdicts.ts";
 
 export function dataDir(): string {
   if (process.env.FLOAT_DATA_DIR) return resolve(process.env.FLOAT_DATA_DIR);
@@ -71,6 +73,9 @@ export class Store {
   }
 
   async createReview(manifest: Manifest, baseDir: string): Promise<{ review: Review; round: Round }> {
+    if (manifest.replies.length > 0) {
+      throw new UserError("A new review has no comments to reply to. Use --review to add a round.");
+    }
     const id = `${slugify(manifest.title)}-${randomBytes(3).toString("hex")}`;
     const review: Review = { id, title: manifest.title, createdAt: new Date().toISOString() };
     const staging = await this.createStaging();
@@ -86,7 +91,11 @@ export class Store {
     }
   }
 
-  async addRound(id: string, manifest: Manifest, baseDir: string): Promise<{ review: Review; round: Round }> {
+  async addRound(
+    id: string,
+    manifest: Manifest,
+    baseDir: string,
+  ): Promise<{ review: Review; round: Round; unanswered: string[] }> {
     const review = await this.getReview(id);
     const latest = await this.latestRound(id);
     if (!(await this.readFeedback(id, latest.number))) {
@@ -94,15 +103,50 @@ export class Store {
         `Round ${latest.number} of ${id} has not been reviewed yet. Run "flo wait ${id}" first.`,
       );
     }
+    const past = await this.pastRound(id, latest);
+    const asked = past.draft.comments.map((_, index) => `c${past.firstComment + index}`);
+    const answered = new Set(manifest.replies.map(({ comment }) => comment));
+    const unknown = [...answered].filter((comment) => !asked.includes(comment));
+    if (unknown.length > 0) {
+      throw new UserError(`Round ${latest.number} has no comment called ${unknown.join(", ")}`);
+    }
+
     const staging = await this.createStaging();
     try {
       const number = latest.number + 1;
-      const round = await this.writeRound(join(staging, "round"), number, manifest, baseDir);
+      const previous = { reviewId: id, past };
+      const round = await this.writeRound(join(staging, "round"), number, manifest, baseDir, previous);
       await rename(join(staging, "round"), this.roundDir(id, number));
-      return { review, round };
+      return { review, round, unanswered: asked.filter((comment) => !answered.has(comment)) };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
+  }
+
+  private async pastRound(id: string, round: Round): Promise<PastRound> {
+    return {
+      round,
+      draft: await this.readDraft(id, round.number),
+      firstComment: await this.firstComment(id, round.number),
+    };
+  }
+
+  // approval belongs to the exact file the user saw, so any change to it needs a new review
+  private async isStillApproved(
+    id: string,
+    past: PastRound,
+    itemId: string,
+    bytes: Buffer,
+  ): Promise<boolean> {
+    const group = past.round.groups.find(({ items }) => items.some((item) => item.id === itemId));
+    const item = group?.items.find((entry) => entry.id === itemId);
+    if (!group || !item) return false;
+    const isAccepted =
+      group.mode === "pick-one"
+        ? findPick(past.draft, group) === item
+        : verdictFor(past.draft, past.round.groups, { kind: "item", id: itemId })?.decision === "approved";
+    if (!isAccepted) return false;
+    return bytes.equals(await readFile(join(this.roundDir(id, past.round.number), "files", item.asset)));
   }
 
   private async createStaging(): Promise<string> {
@@ -111,7 +155,13 @@ export class Store {
     return staging;
   }
 
-  private async writeRound(dir: string, number: number, manifest: Manifest, baseDir: string): Promise<Round> {
+  private async writeRound(
+    dir: string,
+    number: number,
+    manifest: Manifest,
+    baseDir: string,
+    previous?: { reviewId: string; past: PastRound },
+  ): Promise<Round> {
     await mkdir(join(dir, "files"), { recursive: true });
     await mkdir(join(dir, "attachments"));
     await mkdir(join(dir, "marked"));
@@ -130,12 +180,22 @@ export class Store {
         }
         const asset = `${item.id}.${extension}`;
         await writeFile(join(dir, "files", asset), bytes);
-        items.push({ id: item.id, title: item.title ?? basename(source), source, asset });
+        const carried =
+          group.mode === "review" &&
+          previous !== undefined &&
+          (await this.isStillApproved(previous.reviewId, previous.past, item.id, bytes));
+        items.push({ id: item.id, title: item.title ?? basename(source), source, asset, carried });
       }
-      groups.push({ id: group.id, title: group.title ?? group.id, items });
+      groups.push({ id: group.id, title: group.title ?? group.id, mode: group.mode, items });
     }
 
-    const round = { number, title: manifest.title, submittedAt: new Date().toISOString(), groups };
+    const round: Round = {
+      number,
+      title: manifest.title,
+      submittedAt: new Date().toISOString(),
+      groups,
+      replies: manifest.replies,
+    };
     await writeJson(join(dir, "round.json"), round);
     return round;
   }
@@ -168,6 +228,7 @@ export class Store {
       draft: await this.readDraft(id, round.number),
       firstComment: await this.firstComment(id, round.number),
       sentAt: feedback?.submittedAt ?? null,
+      previous: round.number > 1 ? await this.pastRound(id, await this.getRound(id, round.number - 1)) : null,
     };
   }
 
@@ -265,6 +326,12 @@ export class Store {
     ];
     if (used.some((key) => !keys.has(key))) {
       throw new UserError("The review refers to something that is not in this round");
+    }
+    for (const group of round.groups) {
+      const decisions = group.items.flatMap(({ id }) => draft.verdicts[`item:${id}`]?.decision ?? []);
+      const picks = decisions.filter((decision) => decision === "picked").length;
+      const isValid = group.mode === "pick-one" ? picks === decisions.length && picks <= 1 : picks === 0;
+      if (!isValid) throw new UserError("The review has a verdict that does not fit its group");
     }
   }
 

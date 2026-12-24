@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatFeedback } from "./feedback.ts";
-import { type Comment, type Draft, EMPTY_DRAFT, manifestSchema } from "./schema.ts";
+import { type Comment, type Draft, EMPTY_DRAFT, manifestSchema, type Round } from "./schema.ts";
 import { Store } from "./store.ts";
 
 const PNG = Buffer.from(
@@ -74,6 +74,66 @@ describe("store", () => {
     expect((await store.view(review.id)).firstComment).toBe(2);
   });
 
+  test("approval carries over until the file changes", async () => {
+    const { review } = await store.createReview(manifest, dir);
+    const approve: Draft = { verdicts: { batch: { decision: "approved", message: "" } }, comments: [] };
+    const isCarried = (round: Round) => round.groups[0]?.items[0]?.carried;
+    await store.submitFeedback(review.id, 1, approve, new Map());
+    expect(isCarried((await store.addRound(review.id, manifest, dir)).round)).toBe(true);
+
+    // nothing decided this time, so the earlier approval still stands
+    const feedback = await store.submitFeedback(review.id, 2, EMPTY_DRAFT, new Map());
+    expect(feedback.verdict).toBe("approved");
+    expect(formatFeedback(feedback)).toContain("Verdict: approved (in an earlier round, file unchanged)");
+
+    await writeFile(join(dir, "blade.png"), Buffer.concat([PNG, Buffer.from([0])]));
+    expect(isCarried((await store.addRound(review.id, manifest, dir)).round)).toBe(false);
+  });
+
+  test("points out when an earlier approval is reversed", async () => {
+    const { review } = await store.createReview(manifest, dir);
+    const judge = (decision: "approved" | "denied"): Draft => ({
+      verdicts: { "item:blade": { decision, message: "" } },
+      comments: [],
+    });
+    await store.submitFeedback(review.id, 1, judge("approved"), new Map());
+    await store.addRound(review.id, manifest, dir);
+    const feedback = await store.submitFeedback(review.id, 2, judge("denied"), new Map());
+    expect(formatFeedback(feedback)).toContain(
+      "Verdict: denied (approved in an earlier round, file unchanged)",
+    );
+  });
+
+  test("replies must match comments, and missing ones are reported", async () => {
+    const { review } = await store.createReview(manifest, dir);
+    const comments = [comment({ text: "one" }), comment({ text: "two" })];
+    await store.submitFeedback(review.id, 1, { verdicts: {}, comments }, new Map());
+    const reply = (id: string) => ({
+      ...manifest,
+      replies: [{ comment: id, status: "fixed" as const, note: "" }],
+    });
+    expect(store.addRound(review.id, reply("c9"), dir)).rejects.toThrow("has no comment called c9");
+    expect(store.createReview(reply("c1"), dir)).rejects.toThrow("no comments to reply to");
+    expect((await store.addRound(review.id, reply("c1"), dir)).unanswered).toEqual(["c2"]);
+  });
+
+  test("reports which alternative was picked", async () => {
+    const items = ["a", "b"].map((id) => ({ id, file: "blade.png" }));
+    const options = manifestSchema.parse({
+      title: "Logos",
+      groups: [{ id: "logos", mode: "pick-one", items }],
+    });
+    const { review } = await store.createReview(options, dir);
+    const choose = (decision: "approved" | "picked"): Draft => ({
+      verdicts: { "item:a": { decision, message: "" } },
+      comments: [],
+    });
+    expect(store.submitFeedback(review.id, 1, choose("approved"), new Map())).rejects.toThrow("does not fit");
+    const feedback = await store.submitFeedback(review.id, 1, choose("picked"), new Map());
+    expect(feedback.groups[0]?.items.map((item) => item.verdict)).toEqual(["picked", "not picked"]);
+    expect(formatFeedback(feedback)).toContain("## Group logos: logos\n\nVerdict: picked a");
+  });
+
   test("refuses a new round until the last one is reviewed", async () => {
     const { review } = await store.createReview(manifest, dir);
     expect(store.addRound(review.id, manifest, dir)).rejects.toThrow("has not been reviewed yet");
@@ -114,5 +174,6 @@ test("the manifest rejects repeated item ids and unsupported fields", () => {
     }),
   ).toBe(false);
   expect(parse({ title: "x", groups: [{ id: "one", mode: "pick-one", items }] })).toBe(false);
-  expect(parse({ title: "x", groups: [{ id: "one", items }], replies: [] })).toBe(false);
+  const withLighting = [{ id: "a", file: "a.png", lighting: ["studio"] }];
+  expect(parse({ title: "x", groups: [{ id: "one", items: withLighting }] })).toBe(false);
 });

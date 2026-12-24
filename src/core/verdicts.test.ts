@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { type Draft, EMPTY_DRAFT, type Group, type Verdict } from "./schema.ts";
-import { canJudge, setVerdict, verdictFor } from "./verdicts.ts";
+import { canJudge, findPick, findUndecided, findUnexplained, setVerdict, verdictFor } from "./verdicts.ts";
 
-const item = (id: string) => ({ id, title: id, source: `/${id}.png`, asset: `${id}.png` });
+const item = (id: string) => ({ id, title: id, source: `/${id}.png`, asset: `${id}.png`, carried: false });
 const groups: Group[] = [
-  { id: "one", title: "One", items: [item("a"), item("b")] },
-  { id: "two", title: "Two", items: [item("c")] },
+  { id: "one", title: "One", mode: "review", items: [item("a"), item("b")] },
+  { id: "two", title: "Two", mode: "review", items: [item("c")] },
 ];
 const approved: Verdict = { decision: "approved", message: "" };
 const denied: Verdict = { decision: "denied", message: "no" };
@@ -45,4 +45,70 @@ describe("verdicts", () => {
     expect(decision(draft, a)).toBeUndefined();
     expect(decision(draft, b)).toBe("approved");
   });
+});
+
+describe("pick-one groups", () => {
+  const options: Group[] = [
+    { id: "logos", title: "Logos", mode: "pick-one", items: [item("a"), item("b")] },
+    { id: "two", title: "Two", mode: "review", items: [item("c")] },
+  ];
+  const logos = { kind: "group", id: "logos" } as const;
+  const picked: Verdict = { decision: "picked", message: "" };
+
+  test("picking another item moves the pick and denies nothing", () => {
+    const draft = setVerdict(setVerdict(EMPTY_DRAFT, options, a, picked), options, b, picked);
+    expect(draft.verdicts).toEqual({ "item:b": picked });
+    expect(options[0] && findPick(draft, options[0])?.id).toBe("b");
+  });
+
+  test("the group can be turned down, and a pick undoes that", () => {
+    const turnedDown = setVerdict(setVerdict(EMPTY_DRAFT, options, a, picked), options, logos, denied);
+    expect(turnedDown.verdicts).toEqual({ "group:logos": denied });
+    expect(setVerdict(turnedDown, options, a, picked).verdicts).toEqual({ "item:a": picked });
+  });
+
+  test("the batch cannot be judged as a whole while something needs picking", () => {
+    expect(canJudge(EMPTY_DRAFT, options, batch)).toBe(false);
+    expect(canJudge(EMPTY_DRAFT, options, logos)).toBe(true);
+  });
+
+  test("count as one decision", () => {
+    expect(findUndecided(EMPTY_DRAFT, options).map(({ itemId }) => itemId)).toEqual(["a", "c"]);
+    const draft = setVerdict(EMPTY_DRAFT, options, b, picked);
+    expect(findUndecided(draft, options).map(({ itemId }) => itemId)).toEqual(["c"]);
+  });
+});
+
+describe("carried approval", () => {
+  const carried: Group[] = [
+    { id: "one", title: "One", mode: "review", items: [{ ...item("a"), carried: true }, item("b")] },
+  ];
+
+  test("counts as approved and does not block judging the group", () => {
+    expect(verdictFor(EMPTY_DRAFT, carried, a)?.decision).toBe("approved");
+    expect(canJudge(EMPTY_DRAFT, carried, one)).toBe(true);
+    expect(findUndecided(EMPTY_DRAFT, carried).map(({ itemId }) => itemId)).toEqual(["b"]);
+  });
+
+  test("survives denying the group, but not denying the item", () => {
+    const draft = setVerdict(EMPTY_DRAFT, carried, one, denied);
+    expect(verdictFor(draft, carried, a)?.decision).toBe("approved");
+    expect(verdictFor(draft, carried, b)?.decision).toBe("denied");
+    expect(verdictFor(setVerdict(draft, carried, a, denied), carried, a)?.decision).toBe("denied");
+  });
+});
+
+test("a denial needs a message, or a comment on it or something inside it", () => {
+  const blank: Verdict = { decision: "denied", message: "" };
+  const comment = (target: typeof a | typeof one) => [
+    { key: crypto.randomUUID(), target, anchor: null, text: "x", attachments: [] },
+  ];
+  const titles = (draft: Draft) => findUnexplained(draft, groups).map(({ title }) => title);
+  const item = setVerdict(EMPTY_DRAFT, groups, a, blank);
+  const group = setVerdict(EMPTY_DRAFT, groups, one, blank);
+  expect(titles(item)).toEqual(["a"]);
+  expect(titles(setVerdict(EMPTY_DRAFT, groups, a, denied))).toEqual([]);
+  expect(titles({ ...item, comments: comment(a) })).toEqual([]);
+  expect(titles(group)).toEqual(["Group: One"]);
+  expect(titles({ ...group, comments: comment(a) })).toEqual([]);
 });

@@ -1,31 +1,60 @@
-import { useEffect, useState } from "react";
-import type { Anchor, Draft, Group, Item, ReviewView } from "../core/schema.ts";
+import { ChevronRight, Columns2 } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import type { Anchor, Draft, Group, Item, ReviewView, Round } from "../core/schema.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
 import { fileUrl } from "./api.ts";
 import {
   CommentComposer,
   CommentList,
+  type CommentSection,
   type Composer,
   emptyComposer,
+  groupComments,
   hasContent,
   type NumberedComment,
 } from "./comments.tsx";
-import { isTyping, Stage } from "./stage.tsx";
+import { isTyping, type Mark, Stage, type StageView } from "./stage.tsx";
 import { SubmitDialog } from "./submit-dialog.tsx";
-import { Button } from "./ui.tsx";
+import { Button, IconButton } from "./ui.tsx";
 import { useReview } from "./use-review.ts";
 import { createUuid } from "./uuid.ts";
 import { VerdictControls } from "./verdict-controls.tsx";
 
 type Placed = { item: Item; group: Group };
 
-const placedItems = (view: ReviewView): Placed[] =>
-  view.round.groups.flatMap((group) => group.items.map((item) => ({ item, group })));
+const placedItems = (round: Round): Placed[] =>
+  round.groups.flatMap((group) => group.items.map((item) => ({ item, group })));
+
+const findItem = (round: Round, itemId: string): Item | undefined =>
+  placedItems(round).find(({ item }) => item.id === itemId)?.item;
+
+const imageUrl = (reviewId: string, round: Round, item: Item) =>
+  fileUrl(reviewId, round.number, "files", item.asset);
 
 function itemUrl(view: ReviewView, itemId: string): string {
-  const placed = placedItems(view).find(({ item }) => item.id === itemId);
-  if (!placed) throw new Error(`There is no item called ${itemId}`);
-  return fileUrl(view.id, view.round.number, "files", placed.item.asset);
+  const item = findItem(view.round, itemId);
+  if (!item) throw new Error(`There is no item called ${itemId}`);
+  return imageUrl(view.id, view.round, item);
+}
+
+const numberComments = (draft: Draft, firstComment: number): NumberedComment[] =>
+  draft.comments.map((comment, index) => ({ comment, label: `c${firstComment + index}` }));
+
+const marksOn = (comments: NumberedComment[], itemId: string): Mark[] =>
+  comments.flatMap(({ comment, label }) =>
+    comment.anchor && comment.target.kind === "item" && comment.target.id === itemId
+      ? [{ key: comment.key, label, anchor: comment.anchor }]
+      : [],
+  );
+
+// earlier comments on something the agent has since left out would otherwise never be shown
+function orphanedSection(comments: NumberedComment[], round: Round): CommentSection[] {
+  const orphans = comments.filter(({ comment: { target } }) => {
+    if (target.kind === "batch") return false;
+    if (target.kind === "item") return !findItem(round, target.id);
+    return !round.groups.some((group) => group.id === target.id);
+  });
+  return orphans.length > 0 ? [{ title: "No longer in this review", comments: orphans }] : [];
 }
 
 export function ReviewPage({ id }: { id: string }) {
@@ -49,28 +78,37 @@ type WorkspaceProps = {
 };
 
 function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
-  const { draft, round } = view;
+  const { draft, round, previous } = view;
   const { groups } = round;
-  const items = placedItems(view);
+  const items = placedItems(round);
   const readOnly = view.sentAt !== null;
-  const [selectedId, setSelectedId] = useState(items[0]?.item.id);
+  const [selectedId, setSelectedId] = useState(
+    () => (items.find(({ item }) => !item.carried) ?? items[0])?.item.id,
+  );
   const selected = items.find(({ item }) => item.id === selectedId) ?? items[0];
   const [composer, setComposer] = useState<Composer>(() =>
     emptyComposer({ kind: "item", id: selected?.item.id ?? "" }),
   );
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [stageView, setStageView] = useState<StageView | null>(null);
 
   function selectItem(itemId: string) {
     setSelectedId(itemId);
     setActiveKey(null);
+    setStageView(null);
     // a comment in progress stays with the item it was started on
     setComposer((current) => (hasContent(current) ? current : emptyComposer({ kind: "item", id: itemId })));
   }
 
+  const previousItem = previous && selected && findItem(previous.round, selected.item.id);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "0") setStageView(null);
+      if (event.key === "c" && previousItem) setComparing(!comparing);
       const step = event.key === "j" ? 1 : event.key === "k" ? -1 : 0;
       const next = items[items.findIndex(({ item }) => item.id === selected?.item.id) + step];
       if (step !== 0 && next) selectItem(next.item.id);
@@ -83,15 +121,12 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   const { item, group } = selected;
   const itemTarget = { kind: "item", id: item.id } as const;
 
-  const comments: NumberedComment[] = draft.comments.map((comment, index) => ({
-    comment,
-    label: `c${view.firstComment + index}`,
-  }));
-  const marks = comments.flatMap(({ comment, label }) =>
-    comment.anchor && targetKey(comment.target) === targetKey(itemTarget)
-      ? [{ key: comment.key, label, anchor: comment.anchor }]
-      : [],
-  );
+  const comments = numberComments(draft, view.firstComment);
+  const marks = marksOn(comments, item.id);
+  const sections = groupComments(comments, item, group);
+  const pastComments = previous ? numberComments(previous.draft, previous.firstComment) : [];
+  const pastSections = [...groupComments(pastComments, item, group), ...orphanedSection(pastComments, round)];
+  const replies = new Map(round.replies.map((reply) => [reply.comment, reply]));
   if (composer.anchor && targetKey(composer.target) === targetKey(itemTarget)) {
     marks.push({ key: "composer", label: "New", anchor: composer.anchor });
   }
@@ -108,6 +143,17 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
     setActiveKey(key);
   }
 
+  const editComment = (key: string, text: string) =>
+    updateDraft((latest) => ({
+      ...latest,
+      comments: latest.comments.map((comment) => (comment.key === key ? { ...comment, text } : comment)),
+    }));
+  const deleteComment = (key: string) =>
+    updateDraft((latest) => ({
+      ...latest,
+      comments: latest.comments.filter((comment) => comment.key !== key),
+    }));
+
   const verdictProps = { draft, groups, readOnly, onChange: updateDraft };
   const messages = [
     draft.verdicts[targetKey(itemTarget)],
@@ -116,6 +162,31 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   ]
     .map((verdict) => verdict?.message)
     .filter(Boolean);
+
+  // still approved from an earlier round, so there is nothing to do unless the user changes their mind
+  const isSettled = (listed: Item) => listed.carried && !draft.verdicts[`item:${listed.id}`];
+
+  const renderRow = (listed: Item) => (
+    <li
+      key={listed.id}
+      className={`flex items-center gap-1 rounded pr-1.5 ${listed.id === item.id ? "bg-raised" : "hover:bg-raised/60"}`}
+    >
+      <ItemButton
+        view={view}
+        item={listed}
+        selected={listed.id === item.id}
+        onSelect={() => selectItem(listed.id)}
+      />
+      {!readOnly && (
+        <VerdictControls
+          compact
+          target={{ kind: "item", id: listed.id }}
+          name={listed.title}
+          {...verdictProps}
+        />
+      )}
+    </li>
+  );
 
   return (
     <div className="flex h-full flex-col max-lg:h-auto">
@@ -158,46 +229,63 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
                   />
                 )}
               </div>
-              <ul>
-                {entry.items.map((listed) => (
-                  <li
-                    key={listed.id}
-                    className={`flex items-center gap-1 rounded pr-1.5 ${listed.id === item.id ? "bg-raised" : "hover:bg-raised/60"}`}
-                  >
-                    <ItemButton
-                      view={view}
-                      item={listed}
-                      selected={listed.id === item.id}
-                      onSelect={() => selectItem(listed.id)}
-                    />
-                    {!readOnly && (
-                      <VerdictControls
-                        compact
-                        target={{ kind: "item", id: listed.id }}
-                        name={listed.title}
-                        {...verdictProps}
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <ul>{entry.items.filter((listed) => !isSettled(listed)).map(renderRow)}</ul>
+              <SettledItems
+                items={entry.items.filter(isSettled)}
+                selectedId={item.id}
+                renderRow={renderRow}
+              />
             </section>
           ))}
         </nav>
 
         <main className="flex min-h-0 flex-col max-lg:h-[70vh]">
-          <Stage
-            key={item.id}
-            src={itemUrl(view, item.id)}
-            title={item.title}
-            marks={marks}
-            activeKey={composer.anchor ? "composer" : activeKey}
-            readOnly={readOnly}
-            onMark={(anchor: Anchor) =>
-              setComposer((current) => ({ ...current, target: itemTarget, anchor }))
-            }
-            onSelect={setActiveKey}
-          />
+          <div className="flex min-h-0 flex-1 max-lg:flex-col">
+            {comparing && previous && previousItem && (
+              <div className="flex min-h-0 min-w-0 flex-1 border-r border-line">
+                <Stage
+                  key={item.id}
+                  src={imageUrl(view.id, previous.round, previousItem)}
+                  title={`${previousItem.title}, round ${previous.round.number}`}
+                  caption={`Round ${previous.round.number}`}
+                  marks={marksOn(pastComments, item.id)}
+                  activeKey={activeKey}
+                  view={stageView}
+                  onView={setStageView}
+                  onSelect={setActiveKey}
+                />
+              </div>
+            )}
+            <Stage
+              key={item.id}
+              src={itemUrl(view, item.id)}
+              title={item.title}
+              caption={comparing && previousItem ? `Round ${round.number}` : undefined}
+              marks={marks}
+              activeKey={composer.anchor ? "composer" : activeKey}
+              view={stageView}
+              onView={setStageView}
+              onMark={
+                readOnly
+                  ? undefined
+                  : (anchor: Anchor) => setComposer((current) => ({ ...current, target: itemTarget, anchor }))
+              }
+              onSelect={setActiveKey}
+              actions={
+                previous &&
+                previousItem && (
+                  <IconButton
+                    label={`Compare with round ${previous.round.number} (C)`}
+                    aria-pressed={comparing}
+                    className={comparing ? "bg-raised text-mark!" : ""}
+                    onClick={() => setComparing(!comparing)}
+                  >
+                    <Columns2 size={17} />
+                  </IconButton>
+                )
+              }
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2">
             <span className="min-w-0 truncate font-medium">{item.title}</span>
             {messages.length > 0 && <span className="min-w-0 truncate text-muted">{messages[0]}</span>}
@@ -223,30 +311,35 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
             />
           )}
           <div className="min-h-0 flex-1 overflow-y-auto">
+            {sections.length + pastSections.length === 0 && (
+              <p className="p-3 text-muted">No comments here yet.</p>
+            )}
             <CommentList
               reviewId={view.id}
               round={round.number}
-              comments={comments}
-              item={item}
-              group={group}
+              sections={sections}
               activeKey={activeKey}
-              readOnly={readOnly}
               onSelect={setActiveKey}
-              onEdit={(key, text) =>
-                updateDraft((latest) => ({
-                  ...latest,
-                  comments: latest.comments.map((comment) =>
-                    comment.key === key ? { ...comment, text } : comment,
-                  ),
-                }))
-              }
-              onDelete={(key) =>
-                updateDraft((latest) => ({
-                  ...latest,
-                  comments: latest.comments.filter((comment) => comment.key !== key),
-                }))
-              }
+              {...(readOnly ? {} : { onEdit: editComment, onDelete: deleteComment })}
             />
+            {previous && pastSections.length > 0 && (
+              <section aria-label={`Comments from round ${previous.round.number}`}>
+                <h2 className="border-y border-line px-3 py-2 font-medium first:border-t-0">
+                  From round {previous.round.number}
+                </h2>
+                <CommentList
+                  reviewId={view.id}
+                  round={previous.round.number}
+                  sections={pastSections}
+                  activeKey={activeKey}
+                  replies={replies}
+                  onSelect={(key) => {
+                    setActiveKey(key);
+                    if (previousItem) setComparing(true);
+                  }}
+                />
+              </section>
+            )}
           </div>
         </aside>
       </div>
@@ -256,10 +349,34 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
           view={view}
           hasUnaddedComment={hasContent(composer)}
           onClose={() => setSubmitting(false)}
+          onGoTo={(itemId) => {
+            selectItem(itemId);
+            setSubmitting(false);
+          }}
           onSubmit={submit}
         />
       )}
     </div>
+  );
+}
+
+function SettledItems(props: { items: Item[]; selectedId: string; renderRow: (item: Item) => ReactNode }) {
+  const [opened, setOpened] = useState(false);
+  if (props.items.length === 0) return null;
+  const isOpen = opened || props.items.some((item) => item.id === props.selectedId);
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setOpened(!isOpen)}
+        className="flex w-full items-center gap-1.5 rounded p-1.5 text-left text-muted hover:text-text"
+      >
+        <ChevronRight size={15} className={isOpen ? "rotate-90" : ""} />
+        {props.items.length} approved earlier
+      </button>
+      {isOpen && <ul>{props.items.map(props.renderRow)}</ul>}
+    </>
   );
 }
 
@@ -289,6 +406,7 @@ function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; on
         <span className="block truncate">{item.title}</span>
         <span className="flex gap-2 text-xs text-muted">
           {readOnly && decision === "approved" && <span className="text-approve">Approved</span>}
+          {readOnly && decision === "picked" && <span className="text-approve">Picked</span>}
           {readOnly && decision === "denied" && <span className="text-deny">Denied</span>}
           {count > 0 && (count === 1 ? "1 comment" : `${count} comments`)}
         </span>

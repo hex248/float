@@ -1,8 +1,8 @@
 import { Paperclip, Pencil, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { describeShape } from "../core/feedback.ts";
-import type { Anchor, Comment, Group, Item, Target } from "../core/schema.ts";
-import { sameTarget, targetKey } from "../core/verdicts.ts";
+import type { Anchor, Comment, Group, Item, Reply, Target } from "../core/schema.ts";
+import { sameTarget } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
 
@@ -188,34 +188,34 @@ function Attachments(props: Location & { assets: string[]; children?: (asset: st
 }
 
 export type NumberedComment = { comment: Comment; label: string };
+export type CommentSection = { title: string; comments: NumberedComment[] };
 
-export function CommentList(
-  props: Location & {
-    comments: NumberedComment[];
-    item: Item;
-    group: Group;
-    activeKey: string | null;
-    readOnly: boolean;
-    onSelect: (key: string) => void;
-    onEdit: (key: string, text: string) => void;
-    onDelete: (key: string) => void;
-  },
-) {
+export function groupComments(comments: NumberedComment[], item: Item, group: Group): CommentSection[] {
   const sections: { target: Target; title: string }[] = [
-    { target: { kind: "item", id: props.item.id }, title: props.item.title },
-    { target: { kind: "group", id: props.group.id }, title: `Group: ${props.group.title}` },
+    { target: { kind: "item", id: item.id }, title: item.title },
+    { target: { kind: "group", id: group.id }, title: `Group: ${group.title}` },
     { target: { kind: "batch" }, title: "Everything" },
   ];
-  const filled = sections
-    .map((section) => ({
-      ...section,
-      comments: props.comments.filter(({ comment }) => sameTarget(comment.target, section.target)),
+  return sections
+    .map(({ target, title }) => ({
+      title,
+      comments: comments.filter(({ comment }) => sameTarget(comment.target, target)),
     }))
     .filter((section) => section.comments.length > 0);
+}
 
-  if (filled.length === 0) return <p className="p-3 text-muted">No comments here yet.</p>;
-  return filled.map((section) => (
-    <section key={targetKey(section.target)} className="p-3">
+type CommentActions = {
+  activeKey: string | null;
+  onSelect: (key: string) => void;
+  onEdit?: (key: string, text: string) => void;
+  onDelete?: (key: string) => void;
+  // given for comments from the previous round, by comment label
+  replies?: Map<string, Reply>;
+};
+
+export function CommentList(props: Location & CommentActions & { sections: CommentSection[] }) {
+  return props.sections.map((section) => (
+    <section key={section.title} className="p-3">
       <h3 className="mb-1 truncate text-muted">{section.title}</h3>
       <ul>
         {section.comments.map((numbered) => (
@@ -226,16 +226,24 @@ export function CommentList(
   ));
 }
 
-function CommentEntry(
-  props: Location &
-    NumberedComment & {
-      activeKey: string | null;
-      readOnly: boolean;
-      onSelect: (key: string) => void;
-      onEdit: (key: string, text: string) => void;
-      onDelete: (key: string) => void;
-    },
-) {
+const REPLY_STATUS = {
+  fixed: { label: "Fixed", className: "text-approve" },
+  partial: { label: "Partly fixed", className: "text-mark" },
+  declined: { label: "Not changed", className: "text-deny" },
+};
+
+function ReplyNote({ reply }: { reply: Reply | undefined }) {
+  if (!reply) return <p className="mt-2 text-muted">Your agent did not reply to this.</p>;
+  const { label, className } = REPLY_STATUS[reply.status];
+  return (
+    <p className="mt-2 border-l-2 border-line pl-2 break-words whitespace-pre-wrap">
+      <span className={className}>{label}</span>
+      {reply.note && `: ${reply.note}`}
+    </p>
+  );
+}
+
+function CommentEntry(props: Location & NumberedComment & CommentActions) {
   const { comment, label } = props;
   const [editing, setEditing] = useState<string | null>(null);
   const entry = useRef<HTMLLIElement>(null);
@@ -247,7 +255,7 @@ function CommentEntry(
 
   function save() {
     const text = (editing ?? "").trim();
-    if (text || comment.attachments.length > 0) props.onEdit(comment.key, text);
+    if (text || comment.attachments.length > 0) props.onEdit?.(comment.key, text);
     setEditing(null);
   }
 
@@ -268,12 +276,12 @@ function CommentEntry(
             {comment.anchor && describeShape(comment.anchor.shape)}
           </span>
         </button>
-        {!props.readOnly && editing === null && (
+        {props.onEdit && editing === null && (
           <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
             <IconButton label={`Edit comment ${label}`} onClick={() => setEditing(comment.text)}>
               <Pencil size={14} />
             </IconButton>
-            <IconButton label={`Delete comment ${label}`} onClick={() => props.onDelete(comment.key)}>
+            <IconButton label={`Delete comment ${label}`} onClick={() => props.onDelete?.(comment.key)}>
               <Trash2 size={14} />
             </IconButton>
           </span>
@@ -306,6 +314,7 @@ function CommentEntry(
         </div>
       )}
       <Attachments {...props} assets={comment.attachments} />
+      {props.replies && <ReplyNote reply={props.replies.get(label)} />}
     </li>
   );
 }

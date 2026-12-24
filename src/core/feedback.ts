@@ -9,7 +9,7 @@ import type {
   Shape,
   Target,
 } from "./schema.ts";
-import { sameTarget, targetKey, verdictFor } from "./verdicts.ts";
+import { findPick, sameTarget, targetKey, verdictFor } from "./verdicts.ts";
 
 type BuildOptions = {
   review: Review;
@@ -38,8 +38,10 @@ export function buildFeedback(options: BuildOptions): Feedback {
     );
 
   const outcome = (target: Target, childVerdicts: Outcome["verdict"][] = []): Outcome => {
-    const [first] = childVerdicts;
-    const derived = childVerdicts.every((verdict) => verdict === first) ? first : "mixed";
+    // a pick settles its group, so it does not make an otherwise approved batch mixed
+    const settled = childVerdicts.map((verdict) => (verdict === "picked" ? "approved" : verdict));
+    const [first] = settled;
+    const derived = settled.every((verdict) => verdict === first) ? first : "mixed";
     return {
       verdict: verdictFor(draft, round.groups, target)?.decision ?? derived ?? "unreviewed",
       message: draft.verdicts[targetKey(target)]?.message ?? "",
@@ -48,14 +50,26 @@ export function buildFeedback(options: BuildOptions): Feedback {
   };
 
   const groups = round.groups.map((group) => {
-    const items = group.items.map(({ id, title, source }) => ({
-      id,
-      title,
-      source,
-      ...outcome({ kind: "item", id }),
-    }));
-    const verdicts = items.map((item) => item.verdict);
-    return { id: group.id, title: group.title, ...outcome({ kind: "group", id: group.id }, verdicts), items };
+    const pick = group.mode === "pick-one" ? findPick(draft, group) : undefined;
+    const items = group.items.map(({ id, title, source, carried }) => {
+      const result = outcome({ kind: "item", id });
+      if (pick && pick.id !== id) result.verdict = "not picked";
+      const own = draft.verdicts[`item:${id}`];
+      return {
+        id,
+        title,
+        source,
+        carried: carried && !own,
+        reversed: carried && own?.decision === "denied",
+        ...result,
+      };
+    });
+    const result = outcome(
+      { kind: "group", id: group.id },
+      items.map((item) => item.verdict),
+    );
+    if (pick) result.verdict = "picked";
+    return { id: group.id, title: group.title, ...result, items };
   });
 
   return {
@@ -105,12 +119,17 @@ function commentLines(comments: FeedbackComment[]): string[] {
   ]);
 }
 
-function outcomeLines({ verdict, message, comments }: Outcome): string[] {
+function outcomeLines({ verdict, message, comments }: Outcome, note = ""): string[] {
   return [
-    `Verdict: ${verdict}`,
+    `Verdict: ${verdict}${note}`,
     ...(message ? [`Message: ${indent(message, 2)}`] : []),
     ...commentLines(comments),
   ];
+}
+
+function historyNote(item: Feedback["groups"][number]["items"][number]): string {
+  if (item.carried) return " (in an earlier round, file unchanged)";
+  return item.reversed ? " (approved in an earlier round, file unchanged)" : "";
 }
 
 export function formatFeedback(feedback: Feedback): string {
@@ -120,14 +139,16 @@ export function formatFeedback(feedback: Feedback): string {
     ...outcomeLines(feedback),
   ];
   for (const group of feedback.groups) {
-    lines.push("", `## Group ${group.id}: ${group.title}`, "", ...outcomeLines(group));
+    const pick = group.items.find((item) => item.verdict === "picked");
+    lines.push("", `## Group ${group.id}: ${group.title}`, "");
+    lines.push(...outcomeLines(group, pick ? ` ${pick.id}` : ""));
     for (const item of group.items) {
       lines.push(
         "",
         `### Item ${item.id}: ${item.title}`,
         "",
         `Source: ${item.source}`,
-        ...outcomeLines(item),
+        ...outcomeLines(item, historyNote(item)),
       );
     }
   }

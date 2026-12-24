@@ -11,6 +11,15 @@ function findDuplicate(ids: string[]): string | undefined {
   return ids.find((id, index) => ids.indexOf(id) !== index);
 }
 
+const modeSchema = z.enum(["review", "pick-one"]);
+
+const replySchema = z.strictObject({
+  comment: z.string().regex(/^c[1-9]\d*$/, 'use a comment id such as "c4"'),
+  status: z.enum(["fixed", "partial", "declined"]),
+  note: z.string().trim().max(2000).default(""),
+});
+export type Reply = z.infer<typeof replySchema>;
+
 export const manifestSchema = z
   .strictObject({
     title: titleSchema,
@@ -19,19 +28,30 @@ export const manifestSchema = z
         z.strictObject({
           id: idSchema,
           title: titleSchema.optional(),
-          mode: z.literal("review", 'only "review" is supported in this version').default("review"),
+          mode: modeSchema.default("review"),
           items: z
             .array(z.strictObject({ id: idSchema, title: titleSchema.optional(), file: z.string().min(1) }))
             .min(1),
         }),
       )
       .min(1),
+    replies: z.array(replySchema).default([]),
   })
   .superRefine((manifest, context) => {
     const group = findDuplicate(manifest.groups.map((entry) => entry.id));
     if (group) context.addIssue({ code: "custom", message: `group id "${group}" is used twice` });
     const item = findDuplicate(manifest.groups.flatMap((entry) => entry.items.map(({ id }) => id)));
     if (item) context.addIssue({ code: "custom", message: `item id "${item}" is used twice` });
+    const reply = findDuplicate(manifest.replies.map(({ comment }) => comment));
+    if (reply) context.addIssue({ code: "custom", message: `comment "${reply}" has two replies` });
+    for (const group of manifest.groups) {
+      if (group.mode === "pick-one" && group.items.length < 2) {
+        context.addIssue({
+          code: "custom",
+          message: `pick-one group "${group.id}" needs at least two items`,
+        });
+      }
+    }
   });
 export type Manifest = z.infer<typeof manifestSchema>;
 
@@ -47,10 +67,17 @@ const itemSchema = z.object({
   title: z.string(),
   source: z.string(),
   asset: assetSchema,
+  // approved in an earlier round, and the file has not changed since
+  carried: z.boolean().default(false),
 });
 export type Item = z.infer<typeof itemSchema>;
 
-const groupSchema = z.object({ id: idSchema, title: z.string(), items: z.array(itemSchema) });
+const groupSchema = z.object({
+  id: idSchema,
+  title: z.string(),
+  mode: modeSchema.default("review"),
+  items: z.array(itemSchema),
+});
 export type Group = z.infer<typeof groupSchema>;
 
 export const roundSchema = z.object({
@@ -58,6 +85,7 @@ export const roundSchema = z.object({
   title: z.string(),
   submittedAt: z.string(),
   groups: z.array(groupSchema),
+  replies: z.array(replySchema).default([]),
 });
 export type Round = z.infer<typeof roundSchema>;
 
@@ -101,7 +129,7 @@ const commentSchema = z.object({
 export type Comment = z.infer<typeof commentSchema>;
 
 const verdictSchema = z.object({
-  decision: z.enum(["approved", "denied"]),
+  decision: z.enum(["approved", "denied", "picked"]),
   message: z.string().max(20_000),
 });
 export type Verdict = z.infer<typeof verdictSchema>;
@@ -124,7 +152,7 @@ const feedbackCommentSchema = z.object({
 export type FeedbackComment = z.infer<typeof feedbackCommentSchema>;
 
 const outcomeSchema = z.object({
-  verdict: z.enum(["approved", "denied", "mixed", "unreviewed"]),
+  verdict: z.enum(["approved", "denied", "picked", "not picked", "mixed", "unreviewed"]),
   message: z.string(),
   comments: z.array(feedbackCommentSchema),
 });
@@ -140,11 +168,22 @@ export const feedbackSchema = outcomeSchema.extend({
     outcomeSchema.extend({
       id: idSchema,
       title: z.string(),
-      items: z.array(outcomeSchema.extend({ id: idSchema, title: z.string(), source: z.string() })),
+      items: z.array(
+        outcomeSchema.extend({
+          id: idSchema,
+          title: z.string(),
+          source: z.string(),
+          carried: z.boolean().default(false),
+          // was approved in an earlier round, until the user changed their mind
+          reversed: z.boolean().default(false),
+        }),
+      ),
     }),
   ),
 });
 export type Feedback = z.infer<typeof feedbackSchema>;
+
+export type PastRound = { round: Round; draft: Draft; firstComment: number };
 
 // what the browser loads for a review
 export type ReviewView = {
@@ -154,6 +193,7 @@ export type ReviewView = {
   draft: Draft;
   firstComment: number;
   sentAt: string | null;
+  previous: PastRound | null;
 };
 
 export type ReviewSummary = {

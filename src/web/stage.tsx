@@ -1,5 +1,5 @@
 import { Hand, type LucideIcon, MapPin, Maximize, Spline, Square } from "lucide-react";
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Anchor, Point, Shape } from "../core/schema.ts";
 import { IconButton } from "./ui.tsx";
 
@@ -7,6 +7,8 @@ type Tool = "navigate" | "point" | "rect" | "lasso";
 type Size = { width: number; height: number };
 type Transform = { scale: number; x: number; y: number };
 type Position = { x: number; y: number };
+// relative to the fitted image, so two stages can share it even if their images differ in size
+export type StageView = { zoom: number; centerX: number; centerY: number };
 export type Mark = { key: string; label: string; anchor: Anchor };
 
 const TOOLS: { tool: Tool; label: string; shortcut: string; icon: LucideIcon }[] = [
@@ -44,6 +46,25 @@ function fitTransform(stage: Size, image: Size): Transform {
     scale,
     x: (stage.width - image.width * scale) / 2,
     y: (stage.height - image.height * scale) / 2,
+  };
+}
+
+function toView(transform: Transform, stage: Size, image: Size): StageView {
+  return {
+    zoom: transform.scale / fitTransform(stage, image).scale,
+    centerX: (stage.width / 2 - transform.x) / (image.width * transform.scale),
+    centerY: (stage.height / 2 - transform.y) / (image.height * transform.scale),
+  };
+}
+
+function toTransform(view: StageView | null, stage: Size, image: Size): Transform {
+  const fitted = fitTransform(stage, image);
+  if (!view) return fitted;
+  const scale = clamp(fitted.scale * view.zoom, MIN_SCALE, MAX_SCALE);
+  return {
+    scale,
+    x: stage.width / 2 - view.centerX * image.width * scale,
+    y: stage.height / 2 - view.centerY * image.height * scale,
   };
 }
 
@@ -91,22 +112,26 @@ type StageProps = {
   title: string;
   marks: Mark[];
   activeKey: string | null;
-  readOnly: boolean;
-  onMark: (anchor: Anchor) => void;
+  // null fits the image to the stage
+  view: StageView | null;
+  onView: (view: StageView | null) => void;
+  caption?: string;
+  actions?: ReactNode;
+  // without this, the stage can only be looked at
+  onMark?: (anchor: Anchor) => void;
   onSelect: (key: string) => void;
 };
 
-export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect }: StageProps) {
+export function Stage(props: StageProps) {
+  const { src, title, marks, activeKey, view, onView, onMark, onSelect } = props;
   const stage = useRef<HTMLDivElement>(null);
   const [chosenTool, setTool] = useState<Tool>("point");
   const [stageSize, setStageSize] = useState<Size | null>(null);
   const [image, setImage] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
-  // null follows the fitted size until the user zooms or moves
-  const [moved, setMoved] = useState<Transform | null>(null);
   const [trail, setTrail] = useState<Position[] | null>(null);
   const panFrom = useRef<{ pointer: Position; transform: Transform } | null>(null);
-  const tool = readOnly ? "navigate" : chosenTool;
+  const tool = onMark ? chosenTool : "navigate";
 
   useEffect(() => {
     const element = stage.current;
@@ -118,21 +143,24 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
     return () => observer.disconnect();
   }, []);
 
-  const transform = moved ?? (stageSize && image ? fitTransform(stageSize, image) : null);
-  const latest = useRef(transform);
-  latest.current = transform;
+  const transform = stageSize && image ? toTransform(view, stageSize, image) : null;
 
-  const zoom = useCallback((factor: number, center: Position) => {
-    const current = latest.current;
-    if (!current) return;
-    const scale = clamp(current.scale * factor, MIN_SCALE, MAX_SCALE);
-    const ratio = scale / current.scale;
-    setMoved({
+  function moveTo(next: Transform) {
+    if (stageSize && image) onView(toView(next, stageSize, image));
+  }
+
+  function zoom(factor: number, center: Position) {
+    if (!transform) return;
+    const scale = clamp(transform.scale * factor, MIN_SCALE, MAX_SCALE);
+    const ratio = scale / transform.scale;
+    moveTo({
       scale,
-      x: center.x - (center.x - current.x) * ratio,
-      y: center.y - (center.y - current.y) * ratio,
+      x: center.x - (center.x - transform.x) * ratio,
+      y: center.y - (center.y - transform.y) * ratio,
     });
-  }, []);
+  }
+  const latestZoom = useRef(zoom);
+  latestZoom.current = zoom;
 
   useEffect(() => {
     const element = stage.current;
@@ -142,17 +170,19 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
       event.preventDefault();
       const box = element.getBoundingClientRect();
       const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
-      zoom(Math.exp(-pixels * 0.0015), { x: event.clientX - box.left, y: event.clientY - box.top });
+      latestZoom.current(Math.exp(-pixels * 0.0015), {
+        x: event.clientX - box.left,
+        y: event.clientY - box.top,
+      });
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, [zoom]);
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") setTrail(null);
-      if (event.key === "0") setMoved(null);
       const match = TOOLS.find(({ shortcut }) => shortcut === event.key.toLowerCase());
       if (match) setTool(match.tool);
     };
@@ -182,7 +212,7 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
   function onPointerMove(event: PointerEvent) {
     const pan = panFrom.current;
     if (pan) {
-      setMoved({
+      moveTo({
         scale: pan.transform.scale,
         x: pan.transform.x + event.clientX - pan.pointer.x,
         y: pan.transform.y + event.clientY - pan.pointer.y,
@@ -198,7 +228,7 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
     setTrail(null);
     const end = toImage(event);
     const shape = shapeFrom([...trail, end], image, transform.scale);
-    if (shape) onMark({ shape, image });
+    if (shape) onMark?.({ shape, image });
   }
 
   function shapeFrom(positions: Position[], size: Size, scale: number): Shape | null {
@@ -228,13 +258,14 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         role="toolbar"
         aria-label="Tools"
         className="flex items-center gap-1 border-b border-line px-2 py-1"
       >
-        {!readOnly &&
+        {props.caption && <span className="shrink-0 px-2 font-medium">{props.caption}</span>}
+        {onMark &&
           TOOLS.map(({ tool: name, label, shortcut, icon: Icon }) => (
             <IconButton
               key={name}
@@ -246,16 +277,17 @@ export function Stage({ src, title, marks, activeKey, readOnly, onMark, onSelect
               <Icon size={17} />
             </IconButton>
           ))}
-        <span className="ml-auto text-muted tabular-nums">
+        <span className="ml-auto min-w-0 truncate text-muted tabular-nums">
           {image && transform && `${image.width} x ${image.height}, ${Math.round(transform.scale * 100)}%`}
         </span>
-        <IconButton label="Fit to view (0)" onClick={() => setMoved(null)}>
+        <IconButton label="Fit to view (0)" onClick={() => onView(null)}>
           <Maximize size={16} />
         </IconButton>
+        {props.actions}
       </div>
       <div
         ref={stage}
-        data-testid="stage"
+        data-testid={onMark ? "stage" : "stage-read-only"}
         className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-stage select-none ${tool === "navigate" ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

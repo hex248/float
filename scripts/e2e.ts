@@ -33,7 +33,10 @@ try {
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
   const shot = async (name: string) => {
-    if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+    if (!shots) return;
+    // lets colour transitions finish
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(shots, `${name}.png`) });
   };
 
   const drawing = (color: string) =>
@@ -44,23 +47,29 @@ try {
     await page.screenshot({ path: join(dir, `${name}.png`) });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await writeFile(
-    join(dir, "float.json"),
-    JSON.stringify({
-      title: "Logo, first draft",
-      groups: [
-        {
-          id: "marks",
-          title: "Marks",
-          items: [
-            { id: "wave", title: "Wave", file: "wave.png" },
-            { id: "ember", title: "Ember", file: "ember.png" },
-          ],
-        },
-        { id: "extras", title: "Extras", items: [{ id: "moss", title: "Moss", file: "moss.png" }] },
+  const writeManifest = (title: string, replies: object[] = []) =>
+    writeFile(join(dir, "float.json"), JSON.stringify({ title, groups, replies }));
+  const groups = [
+    {
+      id: "marks",
+      title: "Marks",
+      items: [
+        { id: "wave", title: "Wave", file: "wave.png" },
+        { id: "ember", title: "Ember", file: "ember.png" },
       ],
-    }),
-  );
+    },
+    { id: "extras", title: "Extras", items: [{ id: "moss", title: "Moss", file: "moss.png" }] },
+    {
+      id: "palette",
+      title: "Palette",
+      mode: "pick-one",
+      items: [
+        { id: "cool", title: "Cool", file: "wave.png" },
+        { id: "warm", title: "Warm", file: "ember.png" },
+      ],
+    },
+  ];
+  await writeManifest("Logo, first draft");
 
   const submitted = await run("submit", "--manifest", "float.json");
   assert.equal(submitted.code, 0, submitted.stderr);
@@ -127,6 +136,12 @@ try {
   assert.equal(await viewer.getByRole("button", { name: "Deny Wave" }).getAttribute("aria-pressed"), "true");
   assert.equal(await page.getByRole("button", { name: "Approve group Marks" }).count(), 0);
 
+  // picking an alternative moves the pick
+  await list.getByRole("button", { name: "Pick Cool" }).click();
+  await list.getByRole("button", { name: "Pick Warm" }).click();
+  const pressed = (name: string) => list.getByRole("button", { name }).getAttribute("aria-pressed");
+  assert.deepEqual([await pressed("Pick Cool"), await pressed("Pick Warm")], ["false", "true"]);
+
   // drafts survive a reload
   await page.waitForTimeout(600);
   await page.reload();
@@ -136,7 +151,23 @@ try {
 
   await page.getByRole("button", { name: "Submit review" }).click();
   await shot("submit");
-  await page.getByRole("dialog").getByRole("button", { name: "Submit", exact: true }).click();
+
+  // undecided items are named, and lead back to the item
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("1 thing is undecided").waitFor();
+  await dialog.getByRole("button", { name: "Moss" }).click();
+  assert.equal(
+    await list.getByRole("button", { name: "Moss", exact: true }).getAttribute("aria-current"),
+    "true",
+  );
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await dialog.getByRole("button", { name: "Keep reviewing" }).click();
+  await list.getByRole("button", { name: "Deny Moss" }).click();
+  await dialog.getByRole("button", { name: "Deny" }).click();
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await dialog.getByText("Denied without a reason").waitFor();
+  await shot("unexplained");
+  await dialog.getByRole("button", { name: "Submit anyway" }).click();
   await page.getByText("The next round will appear here").waitFor();
 
   const { stdout: text, code } = await waiting;
@@ -148,7 +179,9 @@ try {
   assert.match(text, /- c4: Nice direction/);
   assert.match(text, /### Item wave: Wave\n\nSource: .*wave\.png\nVerdict: denied\nMessage: Edges are harsh/);
   assert.match(text, /### Item ember: Ember\n\nSource: .*\nVerdict: approved/);
-  assert.match(text, /### Item moss: Moss\n\nSource: .*\nVerdict: unreviewed/);
+  assert.match(text, /### Item moss: Moss\n\nSource: .*\nVerdict: denied\n/);
+  assert.match(text, /## Group palette: Palette\n\nVerdict: picked warm/);
+  assert.match(text, /### Item cool: Cool\n\nSource: .*\nVerdict: not picked/);
   const paths = [...text.matchAll(/(?:marked view|attachment): (.+)/g)].map((match) => match[1] ?? "");
   assert.equal(paths.length, 4);
   for (const [index, path] of paths.entries()) {
@@ -157,10 +190,54 @@ try {
   }
 
   // the open page moves on to the next round by itself
+  const drawer = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  await drawer.setContent(drawing("#0e7490"));
+  await drawer.screenshot({ path: join(dir, "wave.png") });
+  await drawer.close();
+  await writeManifest("Logo, second draft", [
+    { comment: "c1", status: "fixed", note: "Blurred it slightly" },
+    { comment: "c2", status: "declined", note: "It would not match the grid" },
+  ]);
   const second = await run("submit", "--manifest", "float.json", "--review", id);
   assert.equal(second.code, 0, second.stderr);
-  await page.getByText("Round 2").waitFor();
-  assert.equal(await page.getByText("Soften this edge").count(), 0);
+  assert.match(second.stdout, /comments without a reply: c3, c4/);
+  await page.getByText("Logo, second draft").waitFor();
+
+  // the unchanged approved item is tucked away, and the changed one needs a new verdict
+  await list.getByRole("button", { name: "1 approved earlier" }).waitFor();
+  assert.equal(await list.getByRole("button", { name: "Approve Ember" }).count(), 0);
+  assert.equal(
+    await list.getByRole("button", { name: "Approve Wave" }).getAttribute("aria-pressed"),
+    "false",
+  );
+
+  // replies sit beside the old comments, which open the comparison
+  const past = page.getByRole("region", { name: "Comments from round 1" });
+  await past.getByText("Fixed: Blurred it slightly").waitFor();
+  await past.getByText("Not changed: It would not match the grid").waitFor();
+  await past.getByRole("button", { name: /^c2/ }).click();
+  const before = page.getByTestId("stage-read-only").locator("img");
+  const after = page.getByTestId("stage").locator("img");
+  await before.waitFor();
+  await page
+    .getByText(/800 x 600, \d+%/)
+    .nth(1)
+    .waitFor();
+
+  // zooming one side moves the other
+  const box = await after.boundingBox();
+  assert(box);
+  await page.mouse.move(box.x + box.width / 4, box.y + box.height / 4);
+  await page.mouse.wheel(0, -500);
+  await page.waitForTimeout(200);
+  const [left, right] = [await before.boundingBox(), await after.boundingBox()];
+  assert(left && right && right.width > box.width * 1.5);
+  assert(Math.abs(left.width - right.width) < 1 && Math.abs(left.y - right.y) < 1);
+  await shot("compare");
+  await page.keyboard.press("0");
+  await shot("compare-fitted");
+  await page.keyboard.press("c");
+  await before.waitFor({ state: "detached" });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByText("800 x 600, 45%").waitFor();

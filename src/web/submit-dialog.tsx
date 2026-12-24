@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ReviewView } from "../core/schema.ts";
+import { findUndecided, findUnexplained, type OpenPoint } from "../core/verdicts.ts";
 import { Button, Modal } from "./ui.tsx";
 import { countVerdicts } from "./verdict-controls.tsx";
 
@@ -7,18 +8,22 @@ type SubmitDialogProps = {
   view: ReviewView;
   hasUnaddedComment: boolean;
   onClose: () => void;
+  onGoTo: (itemId: string) => void;
   onSubmit: () => Promise<void>;
 };
 
-export function SubmitDialog({ view, hasUnaddedComment, onClose, onSubmit }: SubmitDialogProps) {
+export function SubmitDialog({ view, hasUnaddedComment, onClose, onGoTo, onSubmit }: SubmitDialogProps) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { groups } = view.round;
   const counts = countVerdicts(view.draft, groups);
+  const undecided = findUndecided(view.draft, groups);
+  const unexplained = findUnexplained(view.draft, groups);
+  const hasOpenPoints = undecided.length + unexplained.length > 0;
   const rows = [
     ["Approved", counts.approved],
     ["Denied", counts.denied],
-    ["Not reviewed", counts.unreviewed],
+    ...(groups.some((group) => group.mode === "pick-one") ? [["Picked", counts.picked] as const] : []),
     ["Comments", view.draft.comments.length],
   ] as const;
 
@@ -44,9 +49,13 @@ export function SubmitDialog({ view, hasUnaddedComment, onClose, onSubmit }: Sub
           </div>
         ))}
       </dl>
-      {counts.unreviewed > 0 && (
-        <p className="mt-3 text-muted">Your agent will be told which items you did not review.</p>
-      )}
+      <OpenPoints
+        title={undecided.length === 1 ? "1 thing is undecided" : `${undecided.length} things are undecided`}
+        points={undecided}
+        onGoTo={onGoTo}
+      />
+      <OpenPoints title="Denied without a reason" points={unexplained} onGoTo={onGoTo} />
+      {hasOpenPoints && <p className="mt-3 text-muted">You cannot reopen this round after submitting.</p>}
       {hasUnaddedComment && (
         <p className="mt-3 text-mark">You have a comment you have not added. It will not be sent.</p>
       )}
@@ -56,9 +65,31 @@ export function SubmitDialog({ view, hasUnaddedComment, onClose, onSubmit }: Sub
           Keep reviewing
         </Button>
         <Button tone="primary" onClick={send} disabled={sending}>
-          {sending ? "Submitting..." : "Submit"}
+          {sending ? "Submitting..." : hasOpenPoints ? "Submit anyway" : "Submit"}
         </Button>
       </div>
     </Modal>
+  );
+}
+
+function OpenPoints(props: { title: string; points: OpenPoint[]; onGoTo: (itemId: string) => void }) {
+  if (props.points.length === 0) return null;
+  return (
+    <section className="mt-4">
+      <h3 className="text-mark">{props.title}</h3>
+      <ul className="mt-1 max-h-40 overflow-y-auto">
+        {props.points.map(({ itemId, title }) => (
+          <li key={title + itemId}>
+            <button
+              type="button"
+              className="w-full truncate rounded px-2 py-1 text-left underline underline-offset-2 hover:bg-raised"
+              onClick={() => props.onGoTo(itemId)}
+            >
+              {title}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -25,6 +25,7 @@ shell is up to the user and their agent.
 - Denying prompts for a message, which can be blank.
 - An item verdict replaces the option to judge its group, and a group or item verdict replaces the option to
   judge the batch. Clearing those verdicts brings the option back.
+- A batch with a `pick-one` group cannot be judged as a whole, since approving it would leave the choice open.
 - Judging one item inside an already judged group keeps the group's verdict on the other items.
 - Nothing reaches the agent until the user submits the review. Unreviewed items are reported as unreviewed.
 
@@ -61,9 +62,10 @@ marked screenshot. On animated models the mark follows the surface, and the near
 
 ## Rounds
 
+- Submitting names everything that is still undecided or was denied without a reason, since a submitted round cannot be reopened.
 - Compare with the previous round side by side, with linked cameras and playback.
 - The agent replies to each comment, shown beside the original.
-- Approved items carry over collapsed. Approval resets if the file changes.
+- Approved items carry over collapsed if they are resubmitted. Approval resets if the file changes.
 - A `pick-one` group offers alternatives. Picking one does not deny the rest.
 
 ## CLI
