@@ -6,6 +6,7 @@ import type {
   FeedbackComment,
   Item,
   Outcome,
+  Problems,
   Review,
   Round,
   Shape,
@@ -14,7 +15,7 @@ import type {
 } from "./schema.ts";
 import { describeSurface, summariseSurface, surfaceDetails } from "./surface.ts";
 import { describeSpan } from "./timing.ts";
-import { applyTuning, asSlider } from "./tuning.ts";
+import { applyTuning, asControl } from "./tuning.ts";
 import { findPick, sameTarget, targetKey, verdictFor } from "./verdicts.ts";
 
 type BuildOptions = {
@@ -22,6 +23,7 @@ type BuildOptions = {
   round: Round;
   draft: Draft;
   firstComment: number;
+  problems: Problems;
   submittedAt: string;
   attachmentPath: (asset: string) => string;
   markedPath: (comment: Comment) => string | null;
@@ -71,6 +73,7 @@ export function buildFeedback(options: BuildOptions): Feedback {
         carried: carried && !own,
         reversed: carried && own?.decision === "denied",
         tuned: findTuned(item, draft),
+        problem: options.problems[id] ?? null,
         ...result,
       };
     });
@@ -100,8 +103,8 @@ function findTuned(item: Item, draft: Draft): Feedback["groups"][number]["items"
   const tuned = applyTuning(item, draft.tuning);
   return item.shaders.flatMap(({ material, uniforms }, index) =>
     Object.entries(uniforms).flatMap(([uniform, before]) => {
-      const from = asSlider(before)?.value;
-      const to = asSlider(tuned[index]?.uniforms[uniform])?.value;
+      const from = asControl(before)?.value;
+      const to = asControl(tuned[index]?.uniforms[uniform])?.value;
       return from === undefined || to === undefined || from === to ? [] : [{ material, uniform, from, to }];
     }),
   );
@@ -184,6 +187,7 @@ export function formatFeedback(feedback: Feedback): string {
         `### Item ${item.id}: ${item.title}`,
         "",
         `Source: ${item.source}`,
+        ...(item.problem ? [`Could not be shown: ${indent(item.problem, 2)}`] : []),
         ...item.tuned.map(
           ({ material, uniform, from, to }) =>
             `Tuned: ${uniform} of ${JSON.stringify(material)} from ${from} to ${to}`,

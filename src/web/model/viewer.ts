@@ -23,7 +23,7 @@ import { createManager, type FileUrl, loadModel, meshName } from "./load.ts";
 import { MESH_LAYER } from "./passes.ts";
 import { type Hit, TrianglePicker } from "./picker.ts";
 import { type Corners, pointOn, posedTriangle, RestPose, rotationBetween } from "./rest.ts";
-import { createAutomaticValues, readShaderError, ShaderSet, usesTime } from "./shaders.ts";
+import { createAutomaticValues, readShaderError, ShaderError, ShaderSet, usesTime } from "./shaders.ts";
 
 export type Position = { x: number; y: number };
 export type ModelTool = "navigate" | ModelAnchor["tool"];
@@ -165,7 +165,7 @@ export class ModelViewer {
     this.setLighting(this.lighting);
     this.applyView();
     this.draw();
-    if (this.shaderError) throw new Error(this.shaderError);
+    if (this.shaderError) throw new ShaderError(this.shaderError);
     return this.animator.clips;
   }
 

@@ -20,6 +20,12 @@ const vec3 = z.tuple([finite, finite, finite]);
 export type Vec2 = z.infer<typeof vec2>;
 export type Vec3 = z.infer<typeof vec3>;
 
+// lowercase, as that is what colour pickers give back
+const colorSchema = z
+  .string()
+  .regex(/^#[0-9a-f]{6}$/i, 'write colours as "#rrggbb"')
+  .transform((color) => color.toLowerCase());
+
 // values that float keeps up to date itself
 export const AUTOMATIC = ["time", "resolution", "sunDirection", "sunColor", "ambientColor"] as const;
 export type Automatic = (typeof AUTOMATIC)[number];
@@ -38,11 +44,7 @@ const uniformSchema = z.union([
       "value must be between min and max",
     ),
   z.strictObject({
-    value: z.union([
-      z.boolean(),
-      z.string().regex(/^#[0-9a-f]{6}$/i, 'write colours as "#rrggbb"'),
-      z.array(finite).min(2).max(4),
-    ]),
+    value: z.union([z.boolean(), colorSchema, z.array(finite).min(2).max(4)]),
   }),
   z.strictObject({ texture: z.string().min(1), srgb: z.boolean().default(false) }),
   z.strictObject({ auto: z.enum(AUTOMATIC) }),
@@ -158,6 +160,8 @@ const itemSchema = z.object({
   warnings: z.array(z.string()).default([]),
   // approved in an earlier round, and the file has not changed since
   carried: z.boolean().default(false),
+  // goes up when the agent replaces an item that could not be shown
+  revision: z.number().int().nonnegative().default(0),
 });
 export type Item = z.infer<typeof itemSchema>;
 
@@ -285,18 +289,20 @@ const verdictSchema = z.object({
 });
 export type Verdict = z.infer<typeof verdictSchema>;
 
+const tunedValueSchema = z.union([finite, colorSchema]);
+
 const tuningSchema = z.object({
   item: idSchema,
   material: z.string().max(300),
   uniform: z.string().max(100),
-  value: finite,
+  value: tunedValueSchema,
 });
 export type Tuning = z.infer<typeof tuningSchema>;
 
 export const draftSchema = z.object({
   verdicts: z.record(z.string().max(100), verdictSchema),
   comments: z.array(commentSchema).max(1000),
-  // shader values the user changed with a slider
+  // shader values the user changed with a slider or colour picker
   tuning: z.array(tuningSchema).max(1000).default([]),
 });
 export type Draft = z.infer<typeof draftSchema>;
@@ -340,14 +346,34 @@ export const feedbackSchema = outcomeSchema.extend({
           // was approved in an earlier round, until the user changed their mind
           reversed: z.boolean().default(false),
           tuned: z
-            .array(z.object({ material: z.string(), uniform: z.string(), from: finite, to: finite }))
+            .array(
+              z.object({
+                material: z.string(),
+                uniform: z.string(),
+                from: tunedValueSchema,
+                to: tunedValueSchema,
+              }),
+            )
             .default([]),
+          // why the user could not see it
+          problem: z.string().nullable().default(null),
         }),
       ),
     }),
   ),
 });
 export type Feedback = z.infer<typeof feedbackSchema>;
+
+// shaders that did not compile in the user's browser, by item
+export const problemsSchema = z.record(idSchema, z.string());
+export type Problems = z.infer<typeof problemsSchema>;
+
+export const problemReportSchema = z.object({
+  item: idSchema,
+  revision: z.number().int().nonnegative(),
+  message: z.string().trim().min(1).max(2000),
+});
+export type ProblemReport = z.infer<typeof problemReportSchema>;
 
 export type PastRound = { round: Round; draft: Draft; firstComment: number };
 
@@ -359,6 +385,7 @@ export type ReviewView = {
   draft: Draft;
   firstComment: number;
   sentAt: string | null;
+  problems: Problems;
   previous: PastRound | null;
 };
 

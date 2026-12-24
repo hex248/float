@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Anchor, Camera, Item, Lighting, Span, Tuning } from "../core/schema.ts";
+import type { TuningKey } from "../core/tuning.ts";
 import { createPlayback, type Playback } from "./clock.ts";
 import { type ImageMark, ImageStage, type ImageView } from "./image-stage.tsx";
 import type { FileUrl } from "./model/load.ts";
@@ -35,8 +36,11 @@ type ItemStageProps = {
   caption?: string;
   actions?: ReactNode;
   tuning: Tuning[];
-  onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
+  onTune?: (key: TuningKey, value: Tuning["value"] | null) => void;
   hideLighting?: boolean;
+  // a shader that does not compile, which the agent has to fix
+  onProblem?: (message: string) => void;
+  isReported?: boolean;
   pending: Pointing<Anchor> | null;
   onPoint?: (pointing: Pointing<Anchor>) => void;
   onSelect: (key: string) => void;
@@ -130,6 +134,8 @@ export function ItemStage(props: ItemStageProps) {
       tuning={props.tuning}
       onTune={props.onTune}
       showTuning={!isPrevious}
+      onProblem={props.onProblem}
+      isReported={props.isReported ?? false}
       pending={narrow(pending, "model")}
       onPoint={onPoint}
     />

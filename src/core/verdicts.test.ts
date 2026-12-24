@@ -12,6 +12,7 @@ const item = (id: string): Item => ({
   resources: {},
   shaders: [],
   timing: null,
+  revision: 0,
   warnings: [],
   carried: false,
 });

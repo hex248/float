@@ -16,7 +16,7 @@ import {
   Vector4,
 } from "three";
 import type { Automatic, Item, Shader, Tuning, Uniform } from "../../core/schema.ts";
-import { isSame } from "../../core/tuning.ts";
+import { asControl, isSame } from "../../core/tuning.ts";
 import type { FileUrl } from "./load.ts";
 
 // for shaders without a vertex file
@@ -44,6 +44,9 @@ void main() {
 
 // makes line numbers in errors match the file
 const numbered = (source: string) => `#line 1\n${source}`;
+
+// a mistake in the shader files, rather than something about this browser
+export class ShaderError extends Error {}
 
 export type Sunlight = { sunDirection: Vector3; sunColor: Color; ambientColor: Color };
 export type AutomaticValues = { [Name in Automatic]: IUniform };
@@ -151,18 +154,18 @@ export class ShaderSet {
     const missing = this.loaded.find(({ shader }) => shader.material !== "*" && !names.has(shader.material));
     if (missing) {
       const known = [...names].filter(Boolean).join(", ") || "none with names";
-      throw new Error(`It has no material called "${missing.shader.material}". It has: ${known}.`);
+      throw new ShaderError(`It has no material called "${missing.shader.material}". It has: ${known}.`);
     }
   }
 
-  // sliders the user has not moved go back to where the agent set them
+  // values the user has not changed go back to where the agent set them
   tune(item: Item, tuning: Tuning[]): void {
     for (const { shader, uniforms } of this.loaded) {
       for (const [name, uniform] of Object.entries(shader.uniforms)) {
         const target = uniforms[name];
-        if (!target || !("value" in uniform) || typeof uniform.value !== "number") continue;
+        if (!target || !("value" in uniform) || !asControl(uniform)) continue;
         const key = { item: item.id, material: shader.material, uniform: name };
-        target.value = tuning.find((entry) => isSame(entry, key))?.value ?? uniform.value;
+        target.value = toValue(tuning.find((entry) => isSame(entry, key))?.value ?? uniform.value);
       }
     }
   }

@@ -141,6 +141,10 @@ export async function reviewShaders({ dir, shots, page, run, shot }: Context): P
   assert.notEqual(await look(), still);
   await page.getByRole("button", { name: "Reset wear to 0.2" }).click();
   await wear.fill("0.6");
+  const colored = await look();
+  await page.getByLabel("tint of Red Paint").fill("#ff8800");
+  await page.waitForTimeout(100);
+  assert.notEqual(await look(), colored);
 
   const box = await stage.boundingBox();
   assert(box);
@@ -167,7 +171,26 @@ export async function reviewShaders({ dir, shots, page, run, shot }: Context): P
 
   await page.keyboard.press("j");
   await page.getByText(/fragment shader does not compile. line 2: 'oops'/).waitFor();
+  await page.getByText("Your agent has been told").waitFor();
   await shot("shader-broken");
+
+  // the agent hears about it at once, and its fix appears without losing what the user has done
+  const told = await run("wait", id);
+  assert.equal(told.code, 3);
+  assert.match(
+    told.stderr,
+    /broken could not be shown: The fragment shader does not compile\. line 2: 'oops'/,
+  );
+  await writeFile(join(dir, "broken.frag"), "void main() {\n  gl_FragColor = vec4(0.0, 0.5, 0.2, 1.0);\n}");
+  const fixed = await run("submit", "--manifest", "shaders.json", "--review", id);
+  assert.equal(fixed.code, 0, fixed.stderr);
+  assert.match(fixed.stdout, /round: 1\nreplaced: broken\./);
+  await ready.waitFor();
+  assert.equal(await page.getByText("could not be displayed").count(), 0);
+  await shot("shader-fixed");
+  assert.equal((await run("wait", id, "--timeout", "0")).code, 2);
+  await page.keyboard.press("k");
+  await page.getByText("Worn here").waitFor();
 
   await page.getByRole("button", { name: "Submit review" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Submit anyway" }).click();
@@ -175,6 +198,7 @@ export async function reviewShaders({ dir, shots, page, run, shot }: Context): P
   const { stdout: text } = await run("wait", id);
   if (shots) await writeFile(join(shots, "shader-feedback.md"), text);
   assert.match(text, /Tuned: wear of "Red Paint" from 0\.2 to 0\.6/);
+  assert.match(text, /Tuned: tint of "Red Paint" from #2266cc to #ff8800/);
   assert.match(text, /Tuned: push of "Red Paint" from 0\.5 to 0/);
   assert.match(text, /studio lighting, shader time [\d.]+s/);
   // the position is on the mesh itself, and where it was seen is half a unit to the side

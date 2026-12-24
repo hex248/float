@@ -80,4 +80,45 @@ describe("shaders", () => {
     const { review } = await store.createReview(parse(wear(0.3)), dir);
     expect(store.submitFeedback(review.id, 1, draft(2), new Map())).rejects.toThrow("does not fit");
   });
+
+  test("colours can be tuned, however they were written", async () => {
+    await writeFile(
+      join(dir, "steel.frag"),
+      "uniform vec3 wear;\nvoid main() { gl_FragColor = vec4(wear, 1.0); }",
+    );
+    const { review } = await store.createReview(parse({ value: "#AABBCC" }), dir);
+    const change = (value: string | number): Draft => ({
+      ...draft(0),
+      tuning: [{ item: "blade", material: "Steel", uniform: "wear", value }],
+    });
+    expect(store.submitFeedback(review.id, 1, change(1), new Map())).rejects.toThrow("does not fit");
+    const feedback = await store.submitFeedback(review.id, 1, change("#ff0000"), new Map());
+    expect(formatFeedback(feedback)).toContain('Tuned: wear of "Steel" from #aabbcc to #ff0000');
+    const { round } = await store.addRound(review.id, parse({ value: "#FF0000" }), dir);
+    expect(round.groups[0]?.items[0]?.carried).toBe(true);
+  });
+
+  test("a broken item can be replaced while its round is open", async () => {
+    const { review } = await store.createReview(parse(wear(0.3)), dir);
+    await store.writeDraft(review.id, 1, draft(0.8));
+    expect(store.addRound(review.id, parse(wear(0.3)), dir)).rejects.toThrow("not been reviewed yet");
+    const report = (revision: number) =>
+      store.reportProblem(review.id, 1, { item: "blade", revision, message: "line 2: oops" });
+    await report(0);
+    expect((await store.view(review.id)).problems).toEqual({ blade: "line 2: oops" });
+
+    const { round, replaced } = await store.addRound(review.id, parse({ value: 0.3, min: 0, max: 0.5 }), dir);
+    expect([round.number, replaced]).toEqual([1, ["blade"]]);
+    const view = await store.view(review.id);
+    expect(view.round.groups[0]?.items[0]?.revision).toBe(1);
+    // the user had not seen what they approved, and the value no longer fits
+    expect([view.problems, view.draft.verdicts, view.draft.tuning]).toEqual([{}, {}, []]);
+
+    // a page still showing the old one has nothing new to say
+    await report(0);
+    expect(await store.readProblems(review.id, 1)).toEqual({});
+    await report(1);
+    const feedback = await store.submitFeedback(review.id, 1, { ...draft(0.3), tuning: [] }, new Map());
+    expect(formatFeedback(feedback)).toContain("Could not be shown: line 2: oops");
+  });
 });

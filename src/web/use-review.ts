@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Draft, ReviewView } from "../core/schema.ts";
-import { loadReview, saveDraft, submitReview } from "./api.ts";
+import type { Draft, ProblemReport, ReviewView } from "../core/schema.ts";
+import { adaptDraft, revisionsOf } from "../core/tuning.ts";
+import { loadReview, reportProblem, saveDraft, submitReview } from "./api.ts";
 import { renderMarkedView } from "./marked-view.ts";
 
 const SAVE_DELAY_MS = 300;
@@ -11,23 +12,12 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 export function useReview(id: string, imageUrl: (view: ReviewView, itemId: string) => string) {
   const [view, setView] = useState<ReviewView | null>(null);
+  const latest = useRef(view);
+  latest.current = view;
   const [error, setError] = useState<string | null>(null);
   const unsaved = useRef<{ round: number; draft: Draft } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saving = useRef<Promise<void>>(Promise.resolve());
-
-  const load = useCallback(async () => {
-    try {
-      const next = await loadReview(id);
-      // keeps the same object while nothing changed, so polling does not redraw the page
-      setView((current) =>
-        current?.round.number === next.round.number && current.sentAt === next.sentAt ? current : next,
-      );
-      setError(null);
-    } catch (cause) {
-      setError(messageOf(cause));
-    }
-  }, [id]);
 
   // saves run one at a time, so an older draft can never land after a newer one
   const flush = useCallback(
@@ -50,6 +40,27 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
     [id],
   );
 
+  const load = useCallback(async () => {
+    try {
+      const next = await loadReview(id);
+      setError(null);
+      const current = latest.current;
+      if (current?.round.number !== next.round.number || next.sentAt) {
+        // keeps the same object while nothing changed, so polling does not redraw the page
+        if (current?.round.number !== next.round.number || current.sentAt !== next.sentAt) setView(next);
+        return;
+      }
+      if (String([...revisionsOf(current.round)]) === String([...revisionsOf(next.round)])) return;
+      // the page can be ahead of what is saved
+      const draft = adaptDraft(current.draft, current.round, next.round);
+      setView({ ...next, draft });
+      unsaved.current = { round: next.round.number, draft };
+      await flush();
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }, [id, flush]);
+
   useEffect(() => {
     load();
   }, [load]);
@@ -70,12 +81,13 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
     };
   }, [flush]);
 
-  const isSent = Boolean(view?.sentAt);
+  // for the next round, or a fixed version of something broken
+  const isExpecting = view !== null && (view.sentAt !== null || Object.keys(view.problems).length > 0);
   useEffect(() => {
-    if (!isSent) return;
+    if (!isExpecting) return;
     const interval = setInterval(load, POLL_MS);
     return () => clearInterval(interval);
-  }, [isSent, load]);
+  }, [isExpecting, load]);
 
   function updateDraft(change: (draft: Draft) => Draft): void {
     if (!view || view.sentAt) return;
@@ -84,6 +96,20 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
     unsaved.current = { round: view.round.number, draft };
     clearTimeout(timer.current);
     timer.current = setTimeout(flush, SAVE_DELAY_MS);
+  }
+
+  // so the agent can fix it straight away, as only a browser can find these
+  async function report(problem: ProblemReport): Promise<void> {
+    if (!view || view.sentAt) return;
+    try {
+      await reportProblem(id, view.round.number, problem);
+      setView(
+        (current) =>
+          current && { ...current, problems: { ...current.problems, [problem.item]: problem.message } },
+      );
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
   }
 
   async function submit(): Promise<void> {
@@ -100,5 +126,5 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
     await load();
   }
 
-  return { view, error, updateDraft, submit };
+  return { view, error, updateDraft, report, submit };
 }

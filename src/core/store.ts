@@ -21,6 +21,9 @@ import {
   LIGHTING,
   type Manifest,
   type PastRound,
+  type ProblemReport,
+  type Problems,
+  problemsSchema,
   type Review,
   type ReviewSummary,
   type ReviewView,
@@ -29,7 +32,7 @@ import {
   roundSchema,
 } from "./schema.ts";
 import { collectShaders } from "./shader.ts";
-import { applyTuning, findSlider, isSame } from "./tuning.ts";
+import { adaptDraft, applyTuning, fitsControl, isSame } from "./tuning.ts";
 import { findPick, verdictFor } from "./verdicts.ts";
 
 export function dataDir(): string {
@@ -121,6 +124,18 @@ async function prepareItem(
   };
 }
 
+async function readItem(
+  item: Manifest["groups"][number]["items"][number],
+  baseDir: string,
+  files: Map<string, Buffer>,
+): Promise<{ source: string; details: ItemFiles }> {
+  const source = resolve(baseDir, item.file);
+  const bytes = await readFile(source).catch((error) => {
+    throw new UserError(`Cannot read ${source}${isMissing(error) ? ": file not found" : ""}`);
+  });
+  return { source, details: await prepareItem(item, source, baseDir, bytes, files) };
+}
+
 // the cli and the server share this directory, so every write has to appear atomically
 export class Store {
   constructor(readonly root: string) {}
@@ -157,10 +172,15 @@ export class Store {
     id: string,
     manifest: Manifest,
     baseDir: string,
-  ): Promise<{ review: Review; round: Round; unanswered: string[] }> {
+  ): Promise<{ review: Review; round: Round; unanswered: string[]; replaced: string[] }> {
     const review = await this.getReview(id);
     const latest = await this.latestRound(id);
     if (!(await this.readFeedback(id, latest.number))) {
+      const problems = await this.readProblems(id, latest.number);
+      if (Object.keys(problems).length > 0) {
+        const result = await this.replaceBroken(review, latest, problems, manifest, baseDir);
+        return { review, unanswered: [], ...result };
+      }
       throw new UserError(
         `Round ${latest.number} of ${id} has not been reviewed yet. Run "flo wait ${id}" first.`,
       );
@@ -179,7 +199,7 @@ export class Store {
       const previous = { reviewId: id, past };
       const round = await this.writeRound(join(staging, "round"), number, manifest, baseDir, previous);
       await rename(join(staging, "round"), this.roundDir(id, number));
-      return { review, round, unanswered: asked.filter((comment) => !answered.has(comment)) };
+      return { review, round, unanswered: asked.filter((comment) => !answered.has(comment)), replaced: [] };
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
@@ -220,6 +240,62 @@ export class Store {
     return unchanged.every(Boolean);
   }
 
+  // the user cannot review something that does not show, so it can be replaced while their round is still open.
+  // everything else stays as it is, along with what they have already said
+  private async replaceBroken(
+    review: Review,
+    round: Round,
+    problems: Problems,
+    manifest: Manifest,
+    baseDir: string,
+  ): Promise<{ round: Round; replaced: string[] }> {
+    const dir = this.roundDir(review.id, round.number);
+    const submitted = manifest.groups.flatMap(({ items }) => items);
+    const replacements = new Map<string, Item>();
+    const files = new Map<string, Buffer>();
+    for (const old of round.groups.flatMap(({ items }) => items)) {
+      if (!Object.hasOwn(problems, old.id)) continue;
+      const item = submitted.find(({ id }) => id === old.id);
+      if (!item) throw new UserError(`"${old.id}" could not be shown, but is not in what you submitted`);
+      const own = new Map<string, Buffer>();
+      const { source, details } = await readItem(item, baseDir, own);
+      for (const [asset, bytes] of own) files.set(asset, bytes);
+      replacements.set(old.id, {
+        ...{ id: old.id, title: item.title ?? basename(source), source, ...details },
+        ...{ carried: false, revision: old.revision + 1 },
+      });
+    }
+
+    const next: Round = {
+      ...round,
+      groups: round.groups.map((group) => ({
+        ...group,
+        items: group.items.map((item) => replacements.get(item.id) ?? item),
+      })),
+    };
+    const draft = adaptDraft(await this.readDraft(review.id, round.number), round, next);
+    await this.assertOpen(review.id, round.number);
+    for (const [asset, bytes] of files) await writeFile(join(dir, "files", asset), bytes);
+    await writeJson(join(dir, "draft.json"), draft);
+    await writeJson(join(dir, "round.json"), next);
+    await rm(join(dir, "problems.json"));
+    return { round: next, replaced: [...replacements.keys()] };
+  }
+
+  async readProblems(id: string, round: number): Promise<Problems> {
+    return (await readJson(join(this.roundDir(id, round), "problems.json"), problemsSchema)) ?? {};
+  }
+
+  async reportProblem(id: string, number: number, { item, revision, message }: ProblemReport): Promise<void> {
+    const round = await this.assertOpen(id, number);
+    const broken = round.groups.flatMap(({ items }) => items).find((entry) => entry.id === item);
+    if (!broken || broken.shaders.length === 0) throw new UserError("There is no such item", 404);
+    // from a page that has not caught up with the fixed version yet
+    if (broken.revision !== revision) return;
+    const problems = await this.readProblems(id, number);
+    await writeJson(join(this.roundDir(id, number), "problems.json"), { ...problems, [item]: message });
+  }
+
   private async createStaging(): Promise<string> {
     const staging = join(this.root, "staging", randomUUID());
     await mkdir(staging, { recursive: true, mode: 0o700 });
@@ -241,18 +317,21 @@ export class Store {
     for (const group of manifest.groups) {
       const items = [];
       for (const item of group.items) {
-        const source = resolve(baseDir, item.file);
-        const bytes = await readFile(source).catch((error) => {
-          throw new UserError(`Cannot read ${source}${isMissing(error) ? ": file not found" : ""}`);
-        });
         const files = new Map<string, Buffer>();
-        const details = await prepareItem(item, source, baseDir, bytes, files);
+        const { source, details } = await readItem(item, baseDir, files);
         for (const [asset, content] of files) await writeFile(join(dir, "files", asset), content);
         const carried =
           group.mode === "review" &&
           previous !== undefined &&
           (await this.isStillApproved(previous.reviewId, previous.past, item.id, details, files));
-        items.push({ id: item.id, title: item.title ?? basename(source), source, ...details, carried });
+        items.push({
+          id: item.id,
+          title: item.title ?? basename(source),
+          source,
+          ...details,
+          carried,
+          revision: 0,
+        });
       }
       groups.push({ id: group.id, title: group.title ?? group.id, mode: group.mode, items });
     }
@@ -296,6 +375,7 @@ export class Store {
       draft: await this.readDraft(id, round.number),
       firstComment: await this.firstComment(id, round.number),
       sentAt: feedback?.submittedAt ?? null,
+      problems: await this.readProblems(id, round.number),
       previous: round.number > 1 ? await this.pastRound(id, await this.getRound(id, round.number - 1)) : null,
     };
   }
@@ -363,6 +443,7 @@ export class Store {
       round,
       draft,
       firstComment: await this.firstComment(id, number),
+      problems: await this.readProblems(id, number),
       submittedAt: new Date().toISOString(),
       attachmentPath: (asset) => join(dir, "attachments", asset),
       markedPath: ({ key, capture }) =>
@@ -397,16 +478,10 @@ export class Store {
     if (used.some((key) => !keys.has(key))) {
       throw new UserError("The review refers to something that is not in this round");
     }
-    const items = round.groups.flatMap((group) => group.items);
     draft.tuning.forEach((entry, index) => {
-      const slider = findSlider(
-        items.find(({ id }) => id === entry.item),
-        entry.material,
-        entry.uniform,
-      );
       const isRepeated = draft.tuning.findIndex((other) => isSame(other, entry)) !== index;
-      if (!slider || isRepeated || entry.value < slider.min || entry.value > slider.max) {
-        throw new UserError("The review has a value that does not fit its slider");
+      if (isRepeated || !fitsControl(round, entry)) {
+        throw new UserError("The review has a value that does not fit its slider or colour");
       }
     });
     for (const group of round.groups) {

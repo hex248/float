@@ -56,7 +56,7 @@ surface, so it can be painted from several angles and does not depend on the mes
   Studio, daylight, sunset, night and flat lighting. Models can only use files in their own folder. FBX shows a warning that materials may convert imperfectly.
 - **Shaders:** GLSL files and a list of uniforms, assigned by material name or `*`. GLSL and GLB materials only, no
   JavaScript materials. Selection runs the same vertex shader so clicks hit displaced surfaces. Uniforms with a
-  `min` and `max` get a slider, and the tuned values are part of the feedback. An approval is for the tuned values, so
+  `min` and `max` get a slider, colours get a colour picker, and the tuned values are part of the feedback. An approval is for the tuned values, so
   using them in the next round keeps it. Time, resolution and the light can be passed in automatically. Marks are kept
   on the undisplaced mesh, so they follow the surface when a slider or the time moves it.
 - **Audio:** waveform timeline. WAV, MP3, OGG, FLAC.
@@ -75,6 +75,9 @@ surface, so it can be painted from several angles and does not depend on the mes
 - The agent replies to each comment, shown beside the original.
 - Approved items carry over collapsed if they are resubmitted. Approval resets if the file changes.
 - A `pick-one` group offers alternatives. Picking one does not deny the rest.
+
+- If a shader does not compile in the browser, `flo wait` stops with the error straight away. Submitting again replaces
+  only the broken items in the open round. Comments are kept, but not verdicts on what could not be seen.
 
 ## CLI
 

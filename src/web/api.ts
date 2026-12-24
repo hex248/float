@@ -1,4 +1,4 @@
-import type { Draft, ReviewSummary, ReviewView } from "../core/schema.ts";
+import type { Draft, Item, ProblemReport, ReviewSummary, ReviewView } from "../core/schema.ts";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init).catch(() => {
@@ -27,6 +27,9 @@ export const loadReview = (id: string) => request<ReviewView>(`/api/reviews/${id
 export const saveDraft = (id: string, round: number, draft: Draft, keepalive = false) =>
   request(`${roundPath(id, round)}/draft`, { method: "PUT", body: JSON.stringify(draft), keepalive });
 
+export const reportProblem = (id: string, round: number, report: ProblemReport) =>
+  request(`${roundPath(id, round)}/problems`, { method: "POST", body: JSON.stringify(report) });
+
 export const uploadAttachment = (id: string, round: number, file: Blob) =>
   request<{ asset: string }>(`${roundPath(id, round)}/attachments`, { method: "POST", body: file });
 
@@ -39,3 +42,6 @@ export function submitReview(id: string, round: number, draft: Draft, marked: Ma
 
 export const fileUrl = (id: string, round: number, folder: "files" | "attachments", asset: string) =>
   `/files/${id}/${round}/${folder}/${asset}`;
+
+export const itemFileUrl = (id: string, round: number, { revision }: Item, asset: string) =>
+  `/files/${id}/${round}.${revision}/files/${asset}`;

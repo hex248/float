@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { BunRequest, HTMLBundle, Server } from "bun";
 import { z } from "zod";
 import { UserError } from "../core/errors.ts";
-import { ASSET_PATTERN, draftSchema } from "../core/schema.ts";
+import { ASSET_PATTERN, draftSchema, problemReportSchema } from "../core/schema.ts";
 import type { Store } from "../core/store.ts";
 
 const MEGABYTE = 1024 * 1024;
@@ -161,6 +161,16 @@ export function startServer(options: ServerOptions): Server<undefined> {
           }),
       },
 
+      "/api/reviews/:id/rounds/:round/problems": {
+        POST: (request, server) =>
+          run(request, server, async () => {
+            const { id, round } = request.params;
+            const report = problemReportSchema.parse(await request.json());
+            await store.reportProblem(id, parseRound(round), report);
+            return Response.json({ ok: true });
+          }),
+      },
+
       "/api/reviews/:id/rounds/:round/attachments": {
         POST: (request, server) =>
           run(request, server, async () => {
@@ -192,7 +202,8 @@ export function startServer(options: ServerOptions): Server<undefined> {
           run(request, server, async () => {
             const { id, round, folder, asset } = request.params;
             if (folder !== "files" && folder !== "attachments") throw new UserError("Not found", 404);
-            return sendAsset(id, parseRound(round), folder, asset);
+            // files are cached forever, so a replaced one is asked for as "1.2" instead of "1"
+            return sendAsset(id, parseRound(round.replace(/\.\d{1,6}$/, "")), folder, asset);
           }),
       },
     },

@@ -2,11 +2,12 @@ import { Brush, Hand, MapPin, Pause, Play, Spline, Square } from "lucide-react";
 import { type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Camera, Lighting, ModelAnchor, Span, Tuning } from "../core/schema.ts";
 import { findCenter } from "../core/surface.ts";
+import type { TuningKey } from "../core/tuning.ts";
 import { REST_POSE } from "./clock.ts";
 import type { ClipInfo } from "./model/animation.ts";
 import { LIGHTING_LABELS } from "./model/lighting.ts";
 import type { FileUrl } from "./model/load.ts";
-import { usesTime } from "./model/shaders.ts";
+import { ShaderError, usesTime } from "./model/shaders.ts";
 import { type ModelTool, ModelViewer, type Position } from "./model/viewer.ts";
 import { Pin } from "./pin.tsx";
 import { isDuring, type Pointing, type TimedProps } from "./timed-stage.tsx";
@@ -38,9 +39,11 @@ type ModelStageProps = Omit<TimedProps, "isHeard" | "onHear"> & {
   // left out when another stage beside this one controls it
   onLighting?: (lighting: Lighting) => void;
   tuning: Tuning[];
-  onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
+  onTune?: (key: TuningKey, value: Tuning["value"] | null) => void;
   // the values are hidden when this is only here for comparison
   showTuning: boolean;
+  onProblem?: (message: string) => void;
+  isReported: boolean;
   caption?: string;
   actions?: ReactNode;
   // what is being commented on now, which the brush keeps adding to
@@ -101,8 +104,8 @@ export function ModelStage(props: ModelStageProps) {
   });
 
   // the viewer outlives renders, so it reads the current props from here
-  const latest = useRef({ marks, onView });
-  latest.current = { marks, onView };
+  const latest = useRef({ marks, onView, onProblem: props.onProblem });
+  latest.current = { marks, onView, onProblem: props.onProblem };
   const source = useRef({ item, fileUrl });
 
   function placePins() {
@@ -143,6 +146,7 @@ export function ModelStage(props: ModelStageProps) {
         console.warn(cause);
         setStatus("failed");
         setProblem(cause instanceof Error ? cause.message : "");
+        if (cause instanceof ShaderError) latest.current.onProblem?.(cause.message);
       },
     );
     return () => {
@@ -267,6 +271,11 @@ export function ModelStage(props: ModelStageProps) {
         {status !== "ready" && (
           <p className={`absolute top-0 left-0 p-6 ${status === "failed" ? "text-deny" : "text-muted"}`}>
             {status === "failed" ? `This model could not be displayed. ${problem}` : "Loading..."}
+            {props.isReported && (
+              <span className="mt-2 block text-text">
+                Your agent has been told. The fixed version will appear here.
+              </span>
+            )}
           </p>
         )}
         {item.warnings.length > 0 && (

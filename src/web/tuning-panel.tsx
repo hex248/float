@@ -1,26 +1,27 @@
 import { RotateCcw } from "lucide-react";
 import type { Item, Tuning } from "../core/schema.ts";
-import { asSlider, isSame } from "../core/tuning.ts";
+import { asControl, isSame, type Slider, type TuningKey } from "../core/tuning.ts";
 import { IconButton } from "./ui.tsx";
 
 const STEPS = 200;
 
 const shorten = (value: number) => Number(value.toPrecision(4));
+const display = (value: Tuning["value"]) => (typeof value === "string" ? value : shorten(value));
 
 type TuningPanelProps = {
   item: Item;
   tuning: Tuning[];
   // null goes back to the agent's value. without this, the values can only be looked at
-  onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
+  onTune?: (key: TuningKey, value: Tuning["value"] | null) => void;
 };
 
 export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
   const sections = item.shaders.flatMap(({ material, uniforms }) => {
-    const sliders = Object.entries(uniforms).flatMap(([uniform, definition]) => {
-      const slider = asSlider(definition);
-      return slider ? [{ key: { item: item.id, material, uniform }, slider }] : [];
+    const controls = Object.entries(uniforms).flatMap(([uniform, definition]) => {
+      const control = asControl(definition);
+      return control ? [{ key: { item: item.id, material, uniform }, control }] : [];
     });
-    return sliders.length > 0 ? [{ material, sliders }] : [];
+    return controls.length > 0 ? [{ material, controls }] : [];
   });
   if (sections.length === 0) return null;
   return (
@@ -31,57 +32,79 @@ export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
       onDoubleClick={(event) => event.stopPropagation()}
     >
       <summary className="cursor-pointer font-medium">Adjust</summary>
-      {sections.map(({ material, sliders }) => (
+      {sections.map(({ material, controls }) => (
         <section key={material} className="mt-2">
           {(sections.length > 1 || material !== "*") && (
             <h3 className="truncate text-xs text-muted">{material === "*" ? "Other materials" : material}</h3>
           )}
-          {sliders.map(({ key, slider }) => {
+          {controls.map(({ key, control }) => {
             const tuned = tuning.find((entry) => isSame(entry, key));
-            const value = tuned?.value ?? slider.value;
+            const value = tuned?.value ?? control.value;
+            const label = `${key.uniform} of ${material}`;
             return (
               <div key={key.uniform} className="flex min-h-8 flex-wrap items-center gap-x-2 pt-1">
                 <span className="min-w-0 flex-1 truncate">{key.uniform}</span>
-                <span className={`tabular-nums ${tuned ? "text-mark" : "text-muted"}`}>{shorten(value)}</span>
+                <span className={`tabular-nums ${tuned ? "text-mark" : "text-muted"}`}>{display(value)}</span>
                 {tuned && onTune && (
                   <IconButton
-                    label={`Reset ${key.uniform} to ${shorten(slider.value)}`}
+                    label={`Reset ${key.uniform} to ${display(control.value)}`}
                     className="-my-1"
                     onClick={() => onTune(key, null)}
                   >
                     <RotateCcw size={14} />
                   </IconButton>
                 )}
-                <input
-                  type="range"
-                  aria-label={`${key.uniform} of ${material}`}
-                  min={slider.min}
-                  max={slider.max}
-                  step={slider.step ?? "any"}
-                  value={value}
-                  disabled={!onTune}
-                  onKeyDown={(event) => {
-                    // without a step, the browser would jump by far too much for each press
-                    const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
-                    if (!direction || slider.step) return;
-                    event.preventDefault();
-                    const next = value + (direction * (slider.max - slider.min)) / STEPS;
-                    onTune?.(key, shorten(Math.min(Math.max(next, slider.min), slider.max)));
-                  }}
-                  onChange={(event) => {
-                    const next = Math.min(
-                      Math.max(shorten(Number(event.target.value)), slider.min),
-                      slider.max,
-                    );
-                    onTune?.(key, next);
-                  }}
-                  className="w-full accent-mark"
-                />
+                {typeof value === "string" ? (
+                  <input
+                    type="color"
+                    aria-label={label}
+                    value={value}
+                    disabled={!onTune}
+                    onChange={(event) => onTune?.(key, event.target.value)}
+                    className="h-6 w-9 cursor-pointer rounded border border-line bg-raised p-0.5"
+                  />
+                ) : (
+                  "min" in control && (
+                    <SliderInput
+                      label={label}
+                      slider={control}
+                      value={value}
+                      onChange={onTune && ((next) => onTune(key, next))}
+                    />
+                  )
+                )}
               </div>
             );
           })}
         </section>
       ))}
     </details>
+  );
+}
+
+type SliderInputProps = { label: string; slider: Slider; value: number; onChange?: (value: number) => void };
+
+function SliderInput({ label, slider, value, onChange }: SliderInputProps) {
+  const { min, max, step } = slider;
+  const change = (next: number) => onChange?.(Math.min(Math.max(shorten(next), min), max));
+  return (
+    <input
+      type="range"
+      aria-label={label}
+      min={min}
+      max={max}
+      step={step ?? "any"}
+      value={value}
+      disabled={!onChange}
+      onKeyDown={(event) => {
+        // without a step, the browser would jump by far too much for each press
+        const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+        if (!direction || step) return;
+        event.preventDefault();
+        change(value + (direction * (max - min)) / STEPS);
+      }}
+      onChange={(event) => change(Number(event.target.value))}
+      className="w-full accent-mark"
+    />
   );
 }

@@ -108,7 +108,7 @@ A model's materials can be replaced with GLSL, by material name. `"*"` covers ev
 - The files are used as a three.js `ShaderMaterial` (WebGL 2). There is no support for JavaScript materials.
 - Give numbers a `min` and `max` when the right value is a matter of taste. The user gets a slider, and you get the
   value they chose. `step` is optional.
-- Hex colours arrive as linear `vec3`. Lists of 2 to 4 numbers are vectors. Add `"srgb": true` to a texture that holds
+- Hex colours arrive as linear `vec3`, and the user gets a colour picker for each. Lists of 2 to 4 numbers are vectors. Add `"srgb": true` to a texture that holds
   colours. File paths are relative to the manifest.
 - `auto` values are kept up to date by float: `time` in seconds, `resolution` in pixels, and `sunDirection` (world
   space, towards the sun), `sunColor` and `ambientColor`, which follow the chosen lighting. A shader that ignores the
@@ -119,7 +119,8 @@ A model's materials can be replaced with GLSL, by material name. `"*"` covers ev
   handles skinning. Your own has to include the skinning chunks if the model is skinned.
 - Whether a material is transparent or double-sided comes from the model file.
 - Compile the shaders before submitting if you can. `flo submit` catches missing files, wrong material names and
-  undeclared uniforms, but a compile error is only shown to the user.
+  undeclared uniforms, but compile errors only turn up once the user opens the item. `flo wait` then stops with exit
+  code 3 and prints the error. See Waiting.
 
 ### Replying to comments
 
@@ -148,6 +149,9 @@ it is left, and give the reason when you decline. `flo submit` lists any comment
   feedback, or end your turn if you will be notified.
 - Otherwise run it in the foreground. If your shell has a time limit, use `--timeout <seconds>` below that limit.
   Exit code 2 means there is no feedback yet, so run it again.
+- Exit code 3 means a shader does not compile in the user's browser. Fix it straight away, as they are looking at the
+  error. Submit the whole manifest again with `--review <id>`, then wait again. The round stays open, only the broken
+  items are replaced, and the user's comments are kept.
 - Stopping `wait` loses nothing. `flo feedback <id>` prints submitted feedback again.
 
 ## Reading feedback
@@ -204,8 +208,10 @@ Message: Close, but the seam is distracting
   accepted.
 - `picked` names the alternative the user chose. `not picked` is not criticism of the others. A `denied` pick-one
   group means none of them were right.
-- `Tuned: wear of "Steel" from 0.3 to 0.45` means the user moved a slider. Use that value from then on. If the item
+- `Tuned: wear of "Steel" from 0.3 to 0.45` means the user moved a slider. Colours look the same, as in
+  `from #8899aa to #aab4c0`. Use that value from then on. If the item
   was approved, the approval was for that value: put exactly it in the manifest and the approval carries over.
+- `Could not be shown:` means a shader was still broken when they submitted, so they never saw that item.
 - `unreviewed` means the user did not decide. Do not treat it as approval.
 - `mixed` means the things inside have different verdicts.
 - Comment ids are unique within the review. Use them in your replies.

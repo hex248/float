@@ -24,7 +24,8 @@ usage:
 
 submit    returns straight away with the review id and link. --review adds the next round to an existing review
 wait      blocks until the user submits the latest round, then prints the feedback. Safe to rerun.
-          Exits 2 if --timeout passes first
+          Exits 2 if --timeout passes first, and 3 if a shader does not compile in the user's browser. Fix it, submit it
+          to the same review and wait again: the round stays open, and only the broken item is replaced
 feedback  prints feedback that has already been submitted
 prune     deletes reviews untouched for N days (default 30)
 
@@ -49,7 +50,8 @@ Files are images (PNG, JPG, WebP, GIF), models (GLB, glTF, OBJ, FBX, STL, PLY), 
 OGG, FLAC), relative to the manifest.
 A model item can list the lighting to offer, first one shown first: "lighting": ["studio", "sunset"].
 Choose from studio, daylight, sunset, night and flat. Without it, all are offered.
-It can also replace materials with GLSL shaders, by material name. A uniform with a min and max gets a slider:
+It can also replace materials with GLSL shaders, by material name. A uniform with a min and max gets a slider,
+and a hex colour gets a colour picker:
   "shaders": { "Steel": { "vertex": "a.vert", "fragment": "a.frag",
     "uniforms": { "wear": { "value": 0.3, "min": 0, "max": 1 }, "t": { "auto": "time" } } } }
 
@@ -128,14 +130,19 @@ async function submit(args: string[]): Promise<void> {
     manifest = manifestFromFiles(positionals, title);
   }
 
-  const { review, round, unanswered } = values.review
+  const { review, round, unanswered, replaced } = values.review
     ? await store.addRound(values.review, manifest, baseDir)
-    : { ...(await store.createReview(manifest, baseDir)), unanswered: [] };
+    : { ...(await store.createReview(manifest, baseDir)), unanswered: [], replaced: [] };
 
   // printed first, so the id is not lost if the server fails to start
   console.log(`review: ${review.id}\nround: ${round.number}`);
   for (const item of round.groups.flatMap((group) => group.items)) {
     for (const warning of item.warnings) console.log(`warning, ${item.id}: ${warning}`);
+  }
+  if (replaced.length > 0) {
+    console.log(
+      `replaced: ${replaced.join(", ")}. Nothing else changed, as the user is still reviewing this round.`,
+    );
   }
   if (unanswered.length > 0) console.log(`comments without a reply: ${unanswered.join(", ")}`);
   const server = await ensureServer(store, values.host);
@@ -161,6 +168,15 @@ async function wait(args: string[]): Promise<void> {
   for (;;) {
     const feedback = await store.readFeedback(id, round.number);
     if (feedback) return printFeedback(feedback, values.json);
+    const problems = Object.entries(await store.readProblems(id, round.number));
+    if (problems.length > 0) {
+      for (const [item, message] of problems) console.error(`${item} could not be shown: ${message}`);
+      console.error(
+        `\nFix the shader and submit it again with --review ${id}, then run "flo wait ${id}" again. The user's comments are kept.`,
+      );
+      process.exitCode = 3;
+      return;
+    }
     if (Date.now() >= deadline) {
       console.error(`No feedback yet. Run "flo wait ${id}" again to keep waiting.`);
       process.exitCode = 2;

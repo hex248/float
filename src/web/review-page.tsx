@@ -1,10 +1,10 @@
 import { AudioLines, Box, ChevronRight, Columns2, Film } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { Draft, Group, Item, ReviewView, Round, Tuning } from "../core/schema.ts";
+import type { Draft, Group, Item, ProblemReport, ReviewView, Round, Tuning } from "../core/schema.ts";
 import { insideFrame } from "../core/timing.ts";
-import { isSame } from "../core/tuning.ts";
+import { isSame, type TuningKey } from "../core/tuning.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
-import { fileUrl, uploadAttachment } from "./api.ts";
+import { itemFileUrl, uploadAttachment } from "./api.ts";
 import { stopClock } from "./clock.ts";
 import {
   CommentComposer,
@@ -33,7 +33,7 @@ const findItem = (round: Round, itemId: string): Item | undefined =>
   placedItems(round).find(({ item }) => item.id === itemId)?.item;
 
 const imageUrl = (reviewId: string, round: Round, item: Item) =>
-  fileUrl(reviewId, round.number, "files", item.asset);
+  itemFileUrl(reviewId, round.number, item, item.asset);
 
 function itemUrl(view: ReviewView, itemId: string): string {
   const item = findItem(view.round, itemId);
@@ -62,26 +62,25 @@ function orphanedSection(comments: NumberedComment[], round: Round): CommentSect
 }
 
 export function ReviewPage({ id }: { id: string }) {
-  const { view, error, updateDraft, submit } = useReview(id, itemUrl);
+  const { view, error, updateDraft, report, submit } = useReview(id, itemUrl);
 
   useEffect(() => {
     if (view) document.title = `${view.round.title} - float`;
   }, [view]);
 
   if (!view) return <p className="p-6 text-muted">{error ?? "Loading..."}</p>;
-  return (
-    <Workspace key={view.round.number} view={view} error={error} updateDraft={updateDraft} submit={submit} />
-  );
+  return <Workspace key={view.round.number} {...{ view, error, updateDraft, report, submit }} />;
 }
 
 type WorkspaceProps = {
   view: ReviewView;
   error: string | null;
   updateDraft: (change: (draft: Draft) => Draft) => void;
+  report: (problem: ProblemReport) => Promise<void>;
   submit: () => Promise<void>;
 };
 
-function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
+function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps) {
   const { draft, round, previous } = view;
   const { groups } = round;
   const items = placedItems(round);
@@ -172,7 +171,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
     }));
   }
 
-  const tune = (key: Omit<Tuning, "value">, value: number | null) =>
+  const tune = (key: TuningKey, value: Tuning["value"] | null) =>
     updateDraft((latest) => ({
       ...latest,
       tuning: [
@@ -285,7 +284,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
                   key={item.id}
                   isPrevious
                   item={previousItem}
-                  fileUrl={(asset) => fileUrl(view.id, previous.round.number, "files", asset)}
+                  fileUrl={(asset) => itemFileUrl(view.id, previous.round.number, previousItem, asset)}
                   title={`${previousItem.title}, round ${previous.round.number}`}
                   caption={`Round ${previous.round.number}`}
                   tuning={previous.draft.tuning}
@@ -299,9 +298,16 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
               </div>
             )}
             <ItemStage
-              key={item.id}
+              key={`${item.id} ${item.revision}`}
               item={item}
-              fileUrl={(asset) => fileUrl(view.id, round.number, "files", asset)}
+              isReported={Object.hasOwn(view.problems, item.id)}
+              onProblem={
+                readOnly
+                  ? undefined
+                  : (message) =>
+                      report({ item: item.id, revision: item.revision, message: message.slice(0, 2000) })
+              }
+              fileUrl={(asset) => itemFileUrl(view.id, round.number, item, asset)}
               title={item.title}
               caption={comparing && previousItem ? `Round ${round.number}` : undefined}
               tuning={draft.tuning}
