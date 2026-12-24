@@ -10,7 +10,7 @@ import { type Feedback, type Manifest, manifestSchema } from "../core/schema.ts"
 import { dataDir, Store, slugify } from "../core/store.ts";
 import { ensureServer, reviewUrl, serve, stopServer } from "../server/daemon.ts";
 
-const HELP = `flo: submit images and 3D models for review and get precise feedback back
+const HELP = `flo: submit images, 3D models, video and audio for review and get precise feedback back
 
 usage:
   flo submit <files...> [--title TEXT] [--review ID] [--host HOST]
@@ -45,7 +45,8 @@ manifest:
 mode      "review" (default) judges each item. "pick-one" asks the user to choose between alternatives
 replies   answers comments from the previous round. status is fixed, partial or declined
 
-Files are images (PNG, JPG, WebP) or models (GLB, glTF, OBJ, FBX, STL, PLY), relative to the manifest. GLB is best.
+Files are images (PNG, JPG, WebP, GIF), models (GLB, glTF, OBJ, FBX, STL, PLY), video (MP4, WebM) or audio (WAV, MP3,
+OGG, FLAC), relative to the manifest.
 A model item can list the lighting to offer, first one shown first: "lighting": ["studio", "sunset"].
 Choose from studio, daylight, sunset, night and flat. Without it, all are offered.
 It can also replace materials with GLSL shaders, by material name. A uniform with a min and max gets a slider:

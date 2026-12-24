@@ -10,8 +10,10 @@ import type {
   Round,
   Shape,
   Target,
+  Timing,
 } from "./schema.ts";
 import { describeSurface, summariseSurface, surfaceDetails } from "./surface.ts";
+import { describeSpan } from "./timing.ts";
 import { applyTuning, asSlider } from "./tuning.ts";
 import { findPick, sameTarget, targetKey, verdictFor } from "./verdicts.ts";
 
@@ -35,7 +37,8 @@ export function buildFeedback(options: BuildOptions): Feedback {
             id: `c${firstComment + index}`,
             text: comment.text,
             anchor: comment.anchor,
-            markedView: comment.anchor && options.markedPath(comment),
+            span: comment.span,
+            markedView: options.markedPath(comment),
             attachments: comment.attachments.map(options.attachmentPath),
           }
         : [],
@@ -56,7 +59,7 @@ export function buildFeedback(options: BuildOptions): Feedback {
   const groups = round.groups.map((group) => {
     const pick = group.mode === "pick-one" ? findPick(draft, group) : undefined;
     const items = group.items.map((item) => {
-      const { id, title, source, carried } = item;
+      const { id, title, source, timing, carried } = item;
       const result = outcome({ kind: "item", id });
       if (pick && pick.id !== id) result.verdict = "not picked";
       const own = draft.verdicts[`item:${id}`];
@@ -64,6 +67,7 @@ export function buildFeedback(options: BuildOptions): Feedback {
         id,
         title,
         source,
+        timing,
         carried: carried && !own,
         reversed: carried && own?.decision === "denied",
         tuned: findTuned(item, draft),
@@ -133,20 +137,29 @@ function indent(text: string, spaces: number): string {
   return text.replaceAll("\n", `\n${" ".repeat(spaces)}`);
 }
 
-function commentLines(comments: FeedbackComment[]): string[] {
+function describePlace({ anchor, span }: FeedbackComment, timing: Timing | null): string {
+  const parts = [anchor && describeAnchor(anchor), span && describeSpan(span, timing)].filter(Boolean);
+  return parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+}
+
+function commentLines(comments: FeedbackComment[], timing: Timing | null): string[] {
   return comments.flatMap((comment) => [
-    `- ${comment.id}${comment.anchor ? ` [${describeAnchor(comment.anchor)}]` : ""}: ${indent(comment.text || "(no text, see attachments)", 2)}`,
+    `- ${comment.id}${describePlace(comment, timing)}: ${indent(comment.text || "(no text, see attachments)", 2)}`,
     ...(comment.anchor?.kind === "model" ? surfaceDetails(comment.anchor).map((line) => `  - ${line}`) : []),
-    ...(comment.markedView ? [`  - marked view: ${comment.markedView}`] : []),
+    ...(comment.markedView ? [`  - ${comment.anchor ? "marked view" : "frame"}: ${comment.markedView}`] : []),
     ...comment.attachments.map((path) => `  - attachment: ${path}`),
   ]);
 }
 
-function outcomeLines({ verdict, message, comments }: Outcome, note = ""): string[] {
+function outcomeLines(
+  { verdict, message, comments }: Outcome,
+  note = "",
+  timing: Timing | null = null,
+): string[] {
   return [
     `Verdict: ${verdict}${note}`,
     ...(message ? [`Message: ${indent(message, 2)}`] : []),
-    ...commentLines(comments),
+    ...commentLines(comments, timing),
   ];
 }
 
@@ -175,7 +188,7 @@ export function formatFeedback(feedback: Feedback): string {
           ({ material, uniform, from, to }) =>
             `Tuned: ${uniform} of ${JSON.stringify(material)} from ${from} to ${to}`,
         ),
-        ...outcomeLines(item, historyNote(item)),
+        ...outcomeLines(item, historyNote(item), item.timing),
       );
     }
   }

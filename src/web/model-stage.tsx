@@ -1,14 +1,18 @@
 import { Brush, Hand, MapPin, Pause, Play, Spline, Square } from "lucide-react";
 import { type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Camera, Item, Lighting, ModelAnchor, Tuning } from "../core/schema.ts";
+import type { Camera, Lighting, ModelAnchor, Span, Tuning } from "../core/schema.ts";
 import { findCenter } from "../core/surface.ts";
-import { type Clock, readClock, startClock, stopClock } from "./clock.ts";
+import { REST_POSE } from "./clock.ts";
+import type { ClipInfo } from "./model/animation.ts";
 import { LIGHTING_LABELS } from "./model/lighting.ts";
 import type { FileUrl } from "./model/load.ts";
 import { usesTime } from "./model/shaders.ts";
 import { type ModelTool, ModelViewer, type Position } from "./model/viewer.ts";
 import { Pin } from "./pin.tsx";
+import { isDuring, type Pointing, type TimedProps } from "./timed-stage.tsx";
+import { Timeline } from "./timeline.tsx";
 import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
+import { useTransport } from "./transport.ts";
 import { TuningPanel } from "./tuning-panel.tsx";
 import { IconButton } from "./ui.tsx";
 
@@ -24,30 +28,25 @@ const CLICK_DISTANCE = 4;
 
 export type ModelMark = { key: string; label: string; anchor: ModelAnchor };
 
-type ModelStageProps = {
-  item: Item;
+type ModelStageProps = Omit<TimedProps, "isHeard" | "onHear"> & {
   fileUrl: FileUrl;
   marks: ModelMark[];
-  activeKey: string | null;
   // null frames the whole model
   view: Camera | null;
   onView: (view: Camera | null) => void;
   lighting: Lighting;
   // left out when another stage beside this one controls it
   onLighting?: (lighting: Lighting) => void;
-  clock: Clock;
-  onClock: (clock: Clock) => void;
   tuning: Tuning[];
   onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
   // the values are hidden when this is only here for comparison
   showTuning: boolean;
   caption?: string;
   actions?: ReactNode;
-  // the mark being commented on now, which the brush keeps adding to
-  pending?: ModelAnchor | null;
+  // what is being commented on now, which the brush keeps adding to
+  pending: Pointing<ModelAnchor> | null;
   // without this, the stage can only be looked at
-  onMark?: (anchor: ModelAnchor, capture: Promise<Blob>) => void;
-  onSelect: (key: string) => void;
+  onPoint?: (pointing: Pointing<ModelAnchor>) => void;
 };
 
 function drawnPath(tool: ModelTool, trail: Position[]): string {
@@ -79,8 +78,9 @@ function drawnArea(tool: ModelTool, trail: Position[], brushSize: number) {
 }
 
 export function ModelStage(props: ModelStageProps) {
-  const { item, fileUrl, marks, activeKey, view, onView, lighting, onLighting, pending, onMark } = props;
-  const { clock, onClock, tuning } = props;
+  const { item, fileUrl, marks, activeKey, view, onView, lighting, onLighting, pending, onPoint } = props;
+  const { playback, onPlayback, isLeader, tuning } = props;
+  const { isPlaying } = playback.clock;
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<ModelViewer>(null);
   const pins = useRef(new Map<string, HTMLButtonElement>());
@@ -90,7 +90,15 @@ export function ModelStage(props: ModelStageProps) {
   const [brushSize, setBrushSize] = useState(28);
   const [trail, setTrail] = useState<Position[] | null>(null);
   const [pointer, setPointer] = useState<Position | null>(null);
-  const tool = onMark ? chosenTool : "navigate";
+  const tool = onPoint ? chosenTool : "navigate";
+  const [clips, setClips] = useState<ClipInfo[]>([]);
+  const clip = clips.find(({ name }) => name === (playback.clip ?? clips[0]?.name)) ?? null;
+  const transport = useTransport({
+    ...{ playback, onPlayback, isLeader },
+    duration: clip?.duration ?? null,
+    timing: null,
+    range: pending?.span?.clip === clip?.name ? (pending?.span ?? null) : null,
+  });
 
   // the viewer outlives renders, so it reads the current props from here
   const latest = useRef({ marks, onView });
@@ -127,7 +135,10 @@ export function ModelStage(props: ModelStageProps) {
     }
     viewer.current = created;
     created.load(source.current.item, source.current.fileUrl).then(
-      () => setStatus("ready"),
+      (found) => {
+        setClips(found);
+        setStatus("ready");
+      },
       (cause) => {
         console.warn(cause);
         setStatus("failed");
@@ -142,7 +153,10 @@ export function ModelStage(props: ModelStageProps) {
 
   useEffect(() => viewer.current?.setLighting(lighting), [lighting]);
   useEffect(() => viewer.current?.setView(view), [view]);
-  useEffect(() => viewer.current?.setClock(clock), [clock]);
+  // always the latest, as what is playing depends on more than the clock
+  useEffect(() =>
+    viewer.current?.setMoment({ read: transport.scheduled, isPlaying, clip: clip?.name ?? null }),
+  );
   useEffect(() => viewer.current?.setTuning(tuning), [tuning]);
   useEffect(() => viewer.current?.setTool(tool), [tool]);
   // before the browser paints, or a new pin would flash in the corner
@@ -159,6 +173,8 @@ export function ModelStage(props: ModelStageProps) {
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !event.isPrimary || tool === "navigate" || status !== "ready") return;
     event.currentTarget.setPointerCapture(event.pointerId);
+    // a click can still turn out to be a drag that turns the model, which should not stop it
+    if (isPlaying && tool !== "point") transport.pause();
     setTrail([toStage(event)]);
   }
 
@@ -172,7 +188,7 @@ export function ModelStage(props: ModelStageProps) {
     const current = viewer.current;
     const [start] = trail ?? [];
     setTrail(null);
-    if (!trail || !start || !current || !onMark) return;
+    if (!trail || !start || !current || !onPoint) return;
     const moved = Math.max(...trail.map(({ x, y }) => Math.hypot(x - start.x, y - start.y)));
 
     let anchor: ModelAnchor | null = null;
@@ -181,12 +197,26 @@ export function ModelStage(props: ModelStageProps) {
     } else if (tool === "brush") {
       // a single dab needs a second point to have any length
       const stroke = [...trail, { x: start.x + 0.01, y: start.y }];
-      const earlier = pending?.tool === "brush" ? pending : null;
+      const earlier = pending?.anchor?.tool === "brush" ? pending.anchor : null;
       anchor = current.markArea("brush", drawnArea(tool, moved > 0 ? trail : stroke, brushSize), earlier);
     } else if (tool !== "navigate" && moved >= CLICK_DISTANCE) {
       anchor = current.markArea(tool, drawnArea(tool, trail, brushSize), null);
     }
-    if (anchor) onMark(anchor, current.capture(anchor));
+    if (!anchor) return;
+    const { time } = current;
+    // stays on the moment that was marked while the comment is written
+    transport.seekPaused(time);
+    const range = pending?.span?.end && isDuring(pending.span, time, null) ? pending.span : null;
+    const span = clip && (range?.clip === clip.name ? range : { start: time, end: null, clip: clip.name });
+    onPoint({ anchor, span, capture: current.capture(anchor) });
+  }
+
+  function onSpan(chosen: Pick<Span, "start" | "end">) {
+    if (!clip) return;
+    const span = { ...chosen, clip: clip.name };
+    if (pending?.anchor) onPoint?.({ ...pending, span });
+    else
+      onPoint?.({ anchor: null, span, capture: span.end ? null : (viewer.current?.capture(null) ?? null) });
   }
 
   const cursor = { navigate: "cursor-grab active:cursor-grabbing", brush: "cursor-none" };
@@ -194,15 +224,12 @@ export function ModelStage(props: ModelStageProps) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Toolbar
         caption={props.caption}
-        tools={onMark && { options: TOOLS, current: tool, onChange: setTool }}
+        tools={onPoint && { options: TOOLS, current: tool, onChange: setTool }}
         onFit={() => onView(null)}
       >
-        {usesTime(item) && (
-          <IconButton
-            label={clock.isPlaying ? "Pause" : "Play"}
-            onClick={() => onClock(clock.isPlaying ? stopClock(readClock(clock)) : startClock(clock.at))}
-          >
-            {clock.isPlaying ? <Pause size={16} /> : <Play size={16} />}
+        {usesTime(item) && !clip && isLeader && (
+          <IconButton label={isPlaying ? "Pause" : "Play"} onClick={transport.toggle}>
+            {isPlaying ? <Pause size={16} /> : <Play size={16} />}
           </IconButton>
         )}
         {onLighting && (
@@ -227,7 +254,7 @@ export function ModelStage(props: ModelStageProps) {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a drawing surface, like a canvas */}
       <div
         ref={container}
-        data-testid={onMark ? "stage" : "stage-read-only"}
+        data-testid={onPoint ? "stage" : "stage-read-only"}
         data-status={status}
         className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-stage select-none ${tool === "navigate" || tool === "brush" ? cursor[tool] : "cursor-crosshair"}`}
         onPointerDown={onPointerDown}
@@ -295,6 +322,38 @@ export function ModelStage(props: ModelStageProps) {
           />
         ))}
       </div>
+      {clips.length > 0 && (
+        <Timeline
+          transport={transport}
+          marks={props.moments.filter(({ span }) => span.clip === clip?.name)}
+          activeKey={activeKey}
+          onSelect={props.onSelect}
+          pending={pending?.span ?? null}
+          onSpan={onPoint && onSpan}
+          lead={
+            isLeader && (
+              <select
+                aria-label="Animation"
+                value={clip?.name ?? REST_POSE}
+                onChange={(event) => {
+                  const { value } = event.target;
+                  onPlayback((latest) => ({
+                    ...latest,
+                    clip: value,
+                    clock: { ...latest.clock, at: 0, since: performance.now() },
+                  }));
+                }}
+                className="h-8 max-w-48 min-w-16 rounded border border-line bg-raised px-1.5"
+              >
+                {clips.map(({ name }) => (
+                  <option key={name}>{name}</option>
+                ))}
+                <option value={REST_POSE}>Rest pose</option>
+              </select>
+            )
+          }
+        />
+      )}
     </div>
   );
 }

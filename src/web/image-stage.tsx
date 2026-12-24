@@ -1,5 +1,5 @@
 import { Hand, MapPin, Spline, Square } from "lucide-react";
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { ImageAnchor, Point, Shape } from "../core/schema.ts";
 import { Pin } from "./pin.tsx";
 import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
@@ -100,8 +100,18 @@ function pinPosition(shape: Shape, { scale, x, y }: Transform): Position {
   return { x: corner[0] * scale + x, y: corner[1] * scale + y };
 }
 
-type ImageStageProps = {
-  src: string;
+// what is drawn on the stage: an image, or one frame of something that moves
+export type Picture = {
+  title: string;
+  className: string;
+  style: CSSProperties;
+  onSize: (size: Size) => void;
+  onFail: () => void;
+};
+
+export type ImageStageProps = {
+  children: (picture: Picture) => ReactNode;
+  failure?: string;
   title: string;
   marks: ImageMark[];
   activeKey: string | null;
@@ -112,11 +122,13 @@ type ImageStageProps = {
   actions?: ReactNode;
   // without this, the stage can only be looked at
   onMark?: (anchor: ImageAnchor) => void;
+  // when the user starts to draw, so that what they are drawing on can hold still
+  onMarkStart?: () => void;
   onSelect: (key: string) => void;
 };
 
 export function ImageStage(props: ImageStageProps) {
-  const { src, title, marks, activeKey, view, onView, onMark, onSelect } = props;
+  const { title, marks, activeKey, view, onView, onMark, onSelect } = props;
   const stage = useRef<HTMLDivElement>(null);
   const [chosenTool, setTool] = useTool(TOOLS, "point");
   const [stageSize, setStageSize] = useState<Size | null>(null);
@@ -195,6 +207,7 @@ export function ImageStage(props: ImageStageProps) {
     if (tool === "navigate" || event.button === 1) {
       panFrom.current = { pointer: { x: event.clientX, y: event.clientY }, transform };
     } else {
+      props.onMarkStart?.();
       setTrail([toImage(event)]);
     }
   }
@@ -271,17 +284,13 @@ export function ImageStage(props: ImageStageProps) {
           setTrail(null);
         }}
       >
-        {failed && <p className="p-6 text-deny">This image could not be displayed.</p>}
-        <img
-          src={src}
-          alt={title}
-          draggable={false}
-          onError={() => setFailed(true)}
-          onLoad={({ currentTarget }) =>
-            setImage({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
-          }
-          className="checkerboard absolute top-0 left-0 max-w-none origin-top-left"
-          style={
+        {failed && <p className="p-6 text-deny">{props.failure ?? "This image could not be displayed."}</p>}
+        {props.children({
+          title,
+          onSize: setImage,
+          onFail: () => setFailed(true),
+          className: "checkerboard absolute top-0 left-0 max-w-none origin-top-left",
+          style:
             transform && image
               ? {
                   width: image.width * transform.scale,
@@ -289,9 +298,8 @@ export function ImageStage(props: ImageStageProps) {
                   transform: `translate(${transform.x}px, ${transform.y}px)`,
                   imageRendering: transform.scale >= 2 ? "pixelated" : "auto",
                 }
-              : { visibility: "hidden" }
-          }
-        />
+              : { visibility: "hidden" },
+        })}
         {transform && (
           <>
             <svg className="pointer-events-none absolute inset-0 size-full" aria-hidden="true">

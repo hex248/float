@@ -7,6 +7,7 @@ import type { z } from "zod";
 import { UserError } from "./errors.ts";
 import { buildFeedback } from "./feedback.ts";
 import { sniffImage } from "./image.ts";
+import { readMedia } from "./media.ts";
 import { collectResources, type Resource, sniffModel } from "./model.ts";
 import {
   type Draft,
@@ -65,7 +66,7 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   await rename(temporary, path);
 }
 
-type ItemFiles = Pick<Item, "asset" | "kind" | "lighting" | "resources" | "shaders" | "warnings">;
+type ItemFiles = Pick<Item, "asset" | "kind" | "lighting" | "resources" | "shaders" | "timing" | "warnings">;
 
 // decides what an item is from its content, and adds every file it needs to `files`
 async function prepareItem(
@@ -76,18 +77,26 @@ async function prepareItem(
   files: Map<string, Buffer>,
 ): Promise<ItemFiles> {
   const image = sniffImage(bytes);
-  if (image) {
-    if (item.lighting) throw new UserError(`${source} is an image, so it cannot have lighting`);
-    if (item.shaders) throw new UserError(`${source} is an image. Shaders need a model.`);
-    const asset = `${item.id}.${image}`;
+  const flat = image
+    ? { kind: "image" as const, extension: image, timing: null }
+    : // models come first, since a few of them could pass for something else
+      sniffModel(bytes, source)
+      ? null
+      : readMedia(bytes, source);
+  if (flat) {
+    if (item.lighting || item.shaders) {
+      throw new UserError(`${source} is not a model, so it cannot have lighting or shaders`);
+    }
+    const { kind, extension, timing } = flat;
+    const asset = `${item.id}.${extension}`;
     files.set(asset, bytes);
-    return { asset, kind: "image", lighting: [], resources: {}, shaders: [], warnings: [] };
+    return { asset, kind, timing, lighting: [], resources: {}, shaders: [], warnings: [] };
   }
 
   const model = sniffModel(bytes, source);
   if (!model) {
     throw new UserError(
-      `${source} is not something float can show. It takes PNG, JPG, WebP, GLB, glTF, OBJ, FBX, STL and PLY.`,
+      `${source} is not something float can show. It takes images (PNG, JPG, WebP, GIF), models (GLB, glTF, OBJ, FBX, STL, PLY), video (MP4, WebM) and audio (WAV, MP3, OGG, FLAC).`,
     );
   }
   const asset = `${item.id}.${model}`;
@@ -101,7 +110,15 @@ async function prepareItem(
   const names = resources.map((resource) => [resource.uri, store(resource)] as const);
   const shaders = await collectShaders(item.shaders ?? {}, materials, baseDir, store);
   const lighting = item.lighting ?? [...LIGHTING];
-  return { asset, kind: "model", lighting, resources: Object.fromEntries(names), shaders, warnings };
+  return {
+    asset,
+    kind: "model",
+    timing: null,
+    lighting,
+    resources: Object.fromEntries(names),
+    shaders,
+    warnings,
+  };
 }
 
 // the cli and the server share this directory, so every write has to appear atomically

@@ -1,24 +1,25 @@
 import type { ReactNode } from "react";
-import type { Anchor, Camera, Item, Lighting, Tuning } from "../core/schema.ts";
-import { type Clock, startClock, stopClock } from "./clock.ts";
+import type { Anchor, Camera, Item, Lighting, Span, Tuning } from "../core/schema.ts";
+import { createPlayback, type Playback } from "./clock.ts";
 import { type ImageMark, ImageStage, type ImageView } from "./image-stage.tsx";
 import type { FileUrl } from "./model/load.ts";
 import { type ModelMark, ModelStage } from "./model-stage.tsx";
+import { AudioStage, FrameStage, type Pointing } from "./timed-stage.tsx";
 
-export type Mark = { key: string; label: string; anchor: Anchor };
+export type Mark = { key: string; label: string; anchor: Anchor | null; span: Span | null };
 
 // how an item is being looked at. two stages that share this stay in step
 export type Look = {
   image: ImageView | null;
   camera: Camera | null;
   lighting: Lighting | null;
-  clock: Clock;
+  playback: Playback;
 };
-export const createLook = (lighting: Lighting | null = null): Look => ({
+export const createLook = (kind: Item["kind"], lighting: Lighting | null = null): Look => ({
   image: null,
   camera: null,
   lighting,
-  clock: startClock(),
+  playback: createPlayback(kind),
 });
 
 type ItemStageProps = {
@@ -29,33 +30,87 @@ type ItemStageProps = {
   activeKey: string | null;
   look: Look;
   onLook: (change: (look: Look) => Look) => void;
+  // an earlier version, shown beside the item under review
+  isPrevious?: boolean;
   caption?: string;
   actions?: ReactNode;
   tuning: Tuning[];
   onTune?: (key: Omit<Tuning, "value">, value: number | null) => void;
-  showTuning?: boolean;
   hideLighting?: boolean;
-  pending?: Anchor | null;
-  onMark?: (anchor: Anchor, capture: Promise<Blob> | null) => void;
+  pending: Pointing<Anchor> | null;
+  onPoint?: (pointing: Pointing<Anchor>) => void;
   onSelect: (key: string) => void;
 };
 
-const isImageMark = (mark: Mark): mark is ImageMark => mark.anchor.kind === "image";
-const isModelMark = (mark: Mark): mark is ModelMark => mark.anchor.kind === "model";
+type With<Kind extends Anchor["kind"]> = { anchor: Extract<Anchor, { kind: Kind }> };
+const isImageMark = (mark: Mark): mark is Mark & ImageMark => mark.anchor?.kind === "image";
+const isModelMark = (mark: Mark): mark is Mark & ModelMark => mark.anchor?.kind === "model";
+
+function narrow<Kind extends Anchor["kind"]>(pending: Pointing<Anchor> | null, kind: Kind) {
+  if (!pending) return null;
+  const anchor = pending.anchor?.kind === kind ? (pending.anchor as With<Kind>["anchor"]) : null;
+  return { anchor, span: pending.span, capture: pending.capture };
+}
 
 export function ItemStage(props: ItemStageProps) {
-  const { item, title, fileUrl, marks, activeKey, look, onLook, caption, actions, onMark, onSelect } = props;
+  const { item, title, fileUrl, marks, activeKey, look, onLook, caption, actions } = props;
+  const { isPrevious = false, pending, onPoint, onSelect } = props;
+  const src = fileUrl(item.asset);
   const shared = { activeKey, caption, actions, onSelect };
+  const flat = {
+    ...shared,
+    ...{ src, title },
+    view: look.image,
+    onView: (image: ImageView | null) => onLook((latest) => ({ ...latest, image })),
+  };
+  const { playback } = look;
+  const role = isPrevious ? "previous" : "current";
+  const isHeard = playback.heard === role;
+  const onPlayback = (change: (playback: Playback) => Playback) =>
+    onLook((latest) => ({ ...latest, playback: change(latest.playback) }));
+  const timed = {
+    ...{ item, playback, onPlayback, isHeard },
+    isLeader: !isPrevious,
+    onHear: () => onPlayback((latest) => ({ ...latest, heard: isHeard ? "none" : role })),
+    moments: marks.flatMap(({ span, ...mark }) => (span ? [{ ...mark, span }] : [])),
+  };
+
   if (item.kind === "image") {
     return (
       <ImageStage
-        {...shared}
-        src={fileUrl(item.asset)}
-        title={title}
+        {...flat}
         marks={marks.filter(isImageMark)}
-        view={look.image}
-        onView={(image) => onLook((latest) => ({ ...latest, image }))}
-        onMark={onMark && ((anchor) => onMark(anchor, null))}
+        onMark={onPoint && ((anchor) => onPoint({ anchor, span: null, capture: null }))}
+      >
+        {({ onSize, onFail, ...picture }) => (
+          <img
+            src={src}
+            alt={picture.title}
+            draggable={false}
+            onLoad={({ currentTarget }) =>
+              onSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+            }
+            onError={onFail}
+            className={picture.className}
+            style={picture.style}
+          />
+        )}
+      </ImageStage>
+    );
+  }
+  if (item.kind === "audio") {
+    return (
+      <AudioStage {...flat} {...timed} pending={pending && { ...pending, anchor: null }} onPoint={onPoint} />
+    );
+  }
+  if (item.kind === "video" || item.kind === "gif") {
+    return (
+      <FrameStage
+        {...flat}
+        {...timed}
+        marks={marks.filter(isImageMark)}
+        pending={narrow(pending, "image")}
+        onPoint={onPoint}
       />
     );
   }
@@ -63,7 +118,7 @@ export function ItemStage(props: ItemStageProps) {
   return (
     <ModelStage
       {...shared}
-      item={item}
+      {...timed}
       fileUrl={fileUrl}
       marks={marks.filter(isModelMark)}
       view={look.camera}
@@ -72,21 +127,11 @@ export function ItemStage(props: ItemStageProps) {
       onLighting={
         props.hideLighting ? undefined : (lighting) => onLook((latest) => ({ ...latest, lighting }))
       }
-      pending={props.pending?.kind === "model" ? props.pending : null}
-      clock={look.clock}
-      onClock={(clock) => onLook((latest) => ({ ...latest, clock }))}
       tuning={props.tuning}
       onTune={props.onTune}
-      showTuning={props.showTuning ?? false}
-      onMark={
-        onMark &&
-        ((anchor, capture) => {
-          // stays on the moment that was marked while the comment is written
-          const { time } = anchor;
-          if (time !== null) onLook((latest) => ({ ...latest, clock: stopClock(time) }));
-          onMark(anchor, capture);
-        })
-      }
+      showTuning={!isPrevious}
+      pending={narrow(pending, "model")}
+      onPoint={onPoint}
     />
   );
 }

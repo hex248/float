@@ -1,7 +1,7 @@
 ---
 
 name: float
-description: Show the user images and 3D models for review with the `flo` CLI and get back precise feedback, with pixel or surface locations, marked-up views, reference images and approve/deny verdicts. Use when you have made or changed something visual (renders, 3D models, sprites, textures, icons, UI screenshots, generated images) and want the user's opinion, or when they ask to review, compare or iterate on visuals.
+description: Show the user images, 3D models, animations, video and audio for review with the `flo` CLI and get back precise feedback, with pixel or surface locations, times and frames, marked-up views, reference images and approve/deny verdicts. Use when you have made or changed something to look at or listen to (renders, 3D models, animations, sprites, textures, icons, UI screenshots, generated images, videos, sound effects, music) and want the user's opinion, or when they ask to review, compare or iterate on visuals.
 ---
 
 # float
@@ -44,8 +44,8 @@ To name and group them, write a manifest. File paths are relative to it:
 }
 ```
 
-- Files must be images (PNG, JPG, WebP) or models (GLB, glTF, OBJ, FBX, STL, PLY). For video or audio, submit
-  stills. Animated models are shown in their rest pose.
+- Files must be images (PNG, JPG, WebP, GIF), models (GLB, glTF, OBJ, FBX, STL, PLY), video (MP4, WebM) or audio
+  (WAV, MP3, OGG, FLAC).
 - Ids use lowercase letters, numbers and hyphens. Item ids are unique across the manifest. Keep the same id for the
   same thing in every round.
 - Group things the user will judge together.
@@ -70,6 +70,16 @@ Submit the model itself rather than renders of it, so the user can turn it aroun
   without shading. To offer only some, or choose which comes first, add it to the item:
   `{ "id": "sword", "file": "sword.glb", "lighting": ["sunset", "studio"] }`
 - Pass on any warnings that `flo submit` prints if they affect what the user will see.
+
+### Video, audio and animation
+
+The user can play, loop, slow down and step through frames, and comment on a moment or a range.
+
+- Encode MP4 as H.264 with `yuv420p`, and WebM as VP9. `flo submit` refuses codecs that browsers may not play.
+- Use a constant frame rate, or comments will only have times and no frame numbers.
+- Submit a video of something that moves rather than stills of it, and an animated model rather than a video of it.
+- Every clip in a GLB, glTF or FBX file can be chosen. The first one plays when the model is opened. Give clips clear
+  names, since comments refer to them.
 
 ### Shaders
 
@@ -170,9 +180,22 @@ Message: Close, but the seam is distracting
     so its (x, y, z) is (x, -z, y) in Blender.
   - UVs are as stored in the file. V runs down from the top of the texture in glTF, and up from the bottom in OBJ
     and FBX. An area across a seam has several UV ranges.
-  - With a shader, `moved by the shader to` says where the spot appeared. The position is still the one on the mesh.
-    `at 1.75s` is the value of `time` when it was marked.
+  - When an animation or shader had moved the spot, `seen at` says where it appeared. The position is still the one
+    on the mesh in its rest pose. `follows bone "Hand.R"` names the bone that moves it the most.
+  - `shader time 1.75s` is the value of `time` when it was marked.
   - Only surfaces the user could see are included. Look at the marked view to judge what they meant.
+- Comments on things that play say when:
+
+  ```
+  - c10 [from 1.2s to 1.85s]: Too harsh
+  - c11 [point at pixel (640, 212) of 1280x720, at 2.5s (frame 60)]: The hand pops here
+    - marked view: /.../attachments/0b7c.png
+  - c12 [surface point at (0.4, 1.1, 0.2) on mesh "Arm", at 0.5s in clip "Walk"]: Clips through the coat
+  ```
+
+  - Frames count from 0, so frame 60 is the 61st. Blender's first frame is usually 1. `frame:` instead of
+    `marked view:` is a picture of the whole frame, for a comment on a moment without a spot.
+  - A range covers everything from its start to its end, so look at or listen to all of it.
 - Comments can also be on a group or, at the top, on everything.
 - `approved` can still come with comments. Address them, but do not rework the rest of that item.
 - `denied` needs another draft. The message can be blank, so look at the comments. If there is no message and no

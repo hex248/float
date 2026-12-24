@@ -1,6 +1,7 @@
-import { Box, ChevronRight, Columns2 } from "lucide-react";
+import { AudioLines, Box, ChevronRight, Columns2, Film } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Draft, Group, Item, ReviewView, Round, Tuning } from "../core/schema.ts";
+import { insideFrame } from "../core/timing.ts";
 import { isSame } from "../core/tuning.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
@@ -45,8 +46,8 @@ const numberComments = (draft: Draft, firstComment: number): NumberedComment[] =
 
 const marksOn = (comments: NumberedComment[], itemId: string): Mark[] =>
   comments.flatMap(({ comment, label }) =>
-    comment.anchor && comment.target.kind === "item" && comment.target.id === itemId
-      ? [{ key: comment.key, label, anchor: comment.anchor }]
+    (comment.anchor || comment.span) && comment.target.kind === "item" && comment.target.id === itemId
+      ? [{ key: comment.key, label, anchor: comment.anchor, span: comment.span }]
       : [],
   );
 
@@ -95,13 +96,14 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [comparing, setComparing] = useState(false);
-  const [look, setLook] = useState(createLook);
+  const [look, setLook] = useState(() => createLook(selected?.item.kind ?? "image"));
 
   function selectItem(itemId: string) {
     setSelectedId(itemId);
     setActiveKey(null);
     // the chosen lighting stays, so items can be compared under the same light
-    setLook((current) => createLook(current.lighting));
+    const kind = findItem(round, itemId)?.kind ?? "image";
+    setLook((current) => createLook(kind, current.lighting));
     // a comment in progress stays with the item it was started on
     setComposer((current) => (hasContent(current) ? current : emptyComposer({ kind: "item", id: itemId })));
   }
@@ -131,35 +133,42 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
   const pastComments = previous ? numberComments(previous.draft, previous.firstComment) : [];
   const pastSections = [...groupComments(pastComments, item, group), ...orphanedSection(pastComments, round)];
   const replies = new Map(round.replies.map((reply) => [reply.comment, reply]));
-  if (composer.anchor && targetKey(composer.target) === targetKey(itemTarget)) {
-    marks.push({ key: "composer", label: "New", anchor: composer.anchor });
-  }
+  const isPointing = composer.anchor !== null || composer.span !== null;
+  const pending = isPointing && targetKey(composer.target) === targetKey(itemTarget) ? composer : null;
+  if (pending) marks.push({ key: "composer", label: "New", anchor: pending.anchor, span: pending.span });
 
   async function addComment() {
     const key = createUuid();
-    const { target, anchor, attachments } = composer;
+    const { target, anchor, span, attachments } = composer;
     const text = composer.text.trim();
     const picture = await composer.capture;
     const capture = picture && (await uploadAttachment(view.id, round.number, picture)).asset;
     updateDraft((latest) => ({
       ...latest,
-      comments: [...latest.comments, { key, target, anchor, text, attachments, capture }],
+      comments: [...latest.comments, { key, target, anchor, span, text, attachments, capture }],
     }));
     setComposer(emptyComposer(itemTarget));
     setActiveKey(key);
   }
 
-  // a mark on a model may be out of view, so this goes back to how it was seen
+  // a mark can be on another moment or out of view, so this goes back to how it was seen
   function openComment(key: string, among: NumberedComment[]) {
     setActiveKey(key);
     const comment = among.find((entry) => entry.comment.key === key)?.comment;
-    const anchor = comment?.anchor;
-    if (!comment || anchor?.kind !== "model" || targetKey(comment.target) !== targetKey(itemTarget)) return;
+    if (!comment || targetKey(comment.target) !== targetKey(itemTarget)) return;
+    const { anchor, span } = comment;
+    // a mark can be anywhere in the range it belongs to
+    const time = (anchor?.kind === "model" ? anchor.time : null) ?? span?.start ?? null;
     setLook((current) => ({
       ...current,
-      camera: anchor.camera,
-      lighting: anchor.lighting,
-      clock: anchor.time === null ? current.clock : stopClock(anchor.time),
+      ...(anchor?.kind === "model" && { camera: anchor.camera, lighting: anchor.lighting }),
+      playback: {
+        ...current.playback,
+        ...(span?.clip && { clip: span.clip }),
+        ...(time !== null && {
+          clock: stopClock(insideFrame(item.timing, time), current.playback.clock.speed),
+        }),
+      },
     }));
   }
 
@@ -274,6 +283,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
               <div className="flex min-h-0 min-w-0 flex-1 border-r border-line">
                 <ItemStage
                   key={item.id}
+                  isPrevious
                   item={previousItem}
                   fileUrl={(asset) => fileUrl(view.id, previous.round.number, "files", asset)}
                   title={`${previousItem.title}, round ${previous.round.number}`}
@@ -283,6 +293,7 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
                   activeKey={activeKey}
                   look={look}
                   onLook={setLook}
+                  pending={null}
                   onSelect={setActiveKey}
                 />
               </div>
@@ -295,18 +306,16 @@ function Workspace({ view, error, updateDraft, submit }: WorkspaceProps) {
               caption={comparing && previousItem ? `Round ${round.number}` : undefined}
               tuning={draft.tuning}
               onTune={readOnly ? undefined : tune}
-              showTuning
               marks={marks}
-              activeKey={composer.anchor ? "composer" : activeKey}
+              activeKey={pending ? "composer" : activeKey}
               look={look}
               onLook={setLook}
               hideLighting={comparing && previousItem !== undefined && previousItem !== null}
-              pending={targetKey(composer.target) === targetKey(itemTarget) ? composer.anchor : null}
-              onMark={
+              pending={pending}
+              onPoint={
                 readOnly
                   ? undefined
-                  : (anchor, capture) =>
-                      setComposer((current) => ({ ...current, target: itemTarget, anchor, capture }))
+                  : (pointing) => setComposer((current) => ({ ...current, target: itemTarget, ...pointing }))
               }
               onSelect={setActiveKey}
               actions={
@@ -420,6 +429,7 @@ function SettledItems(props: { items: Item[]; selectedId: string; renderRow: (it
 
 function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; onSelect: () => void }) {
   const { view, item } = props;
+  const KindIcon = item.kind === "video" ? Film : item.kind === "audio" ? AudioLines : Box;
   // while reviewing, the buttons beside this already show the verdict
   const readOnly = view.sentAt !== null;
   const target = { kind: "item", id: item.id } as const;
@@ -434,7 +444,7 @@ function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; on
       onClick={props.onSelect}
       className="flex min-w-0 flex-1 items-center gap-3 rounded p-1.5 text-left"
     >
-      {item.kind === "image" ? (
+      {item.kind === "image" || item.kind === "gif" ? (
         <img
           src={itemUrl(view, item.id)}
           alt=""
@@ -443,7 +453,7 @@ function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; on
         />
       ) : (
         <span className="flex size-11 shrink-0 items-center justify-center rounded-sm bg-stage text-muted">
-          <Box size={20} />
+          <KindIcon size={20} />
         </span>
       )}
       <span className="min-w-0 flex-1">

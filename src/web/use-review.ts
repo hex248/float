@@ -89,8 +89,8 @@ export function useReview(id: string, imageUrl: (view: ReviewView, itemId: strin
   async function submit(): Promise<void> {
     if (!view) return;
     const marked = new Map<string, Blob>();
-    for (const { key, anchor, target } of view.draft.comments) {
-      if (anchor?.kind === "image" && target.kind === "item") {
+    for (const { key, anchor, target, capture } of view.draft.comments) {
+      if (!capture && anchor?.kind === "image" && target.kind === "item") {
         marked.set(key, await renderMarkedView(imageUrl(view, target.id), anchor));
       }
     }

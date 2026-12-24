@@ -1,7 +1,8 @@
 import { Paperclip, Pencil, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { summariseAnchor } from "../core/feedback.ts";
-import type { Anchor, Comment, Group, Item, Reply, Target } from "../core/schema.ts";
+import type { Anchor, Comment, Group, Item, Reply, Span, Target } from "../core/schema.ts";
+import { summariseSpan } from "../core/timing.ts";
 import { sameTarget } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
 import { Button, IconButton } from "./ui.tsx";
@@ -9,7 +10,8 @@ import { Button, IconButton } from "./ui.tsx";
 export type Composer = {
   target: Target;
   anchor: Anchor | null;
-  // a picture of the mark on a model, which is only kept if the comment is
+  span: Span | null;
+  // a picture of what was marked, which is only kept if the comment is
   capture: Promise<Blob> | null;
   text: string;
   attachments: string[];
@@ -18,13 +20,20 @@ export type Composer = {
 export const emptyComposer = (target: Target): Composer => ({
   target,
   anchor: null,
+  span: null,
   capture: null,
   text: "",
   attachments: [],
 });
 
+const summarisePlace = ({ anchor, span }: { anchor: Anchor | null; span: Span | null }) =>
+  [anchor && summariseAnchor(anchor), span && summariseSpan(span)].filter(Boolean).join(", ");
+
 export const hasContent = (composer: Composer) =>
-  composer.anchor !== null || composer.text.trim() !== "" || composer.attachments.length > 0;
+  composer.anchor !== null ||
+  composer.span !== null ||
+  composer.text.trim() !== "" ||
+  composer.attachments.length > 0;
 
 type Location = { reviewId: string; round: number };
 
@@ -43,8 +52,8 @@ export function CommentComposer(
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (composer.anchor) input.current?.focus();
-  }, [composer.anchor]);
+    if (composer.anchor || composer.span) input.current?.focus();
+  }, [composer.anchor, composer.span]);
 
   const options: { target: Target; label: string }[] = [
     { target: { kind: "item", id: item.id }, label: "This item" },
@@ -95,14 +104,14 @@ export function CommentComposer(
         attach(event.dataTransfer.files);
       }}
     >
-      {composer.anchor ? (
+      {composer.anchor || composer.span ? (
         <div className="mb-2 flex items-center gap-2">
           <span className="min-w-0 flex-1 text-mark">
-            On {composer.target.kind === "item" && composer.target.id}: {summariseAnchor(composer.anchor)}
+            On {composer.target.kind === "item" && composer.target.id}: {summarisePlace(composer)}
           </span>
           <IconButton
             label="Remove the mark"
-            onClick={() => onChange((latest) => ({ ...latest, anchor: null, capture: null }))}
+            onClick={() => onChange((latest) => ({ ...latest, anchor: null, span: null, capture: null }))}
           >
             <X size={15} />
           </IconButton>
@@ -132,7 +141,7 @@ export function CommentComposer(
         aria-label="Comment"
         rows={3}
         maxLength={20_000}
-        placeholder="Mark a spot, or just write a comment"
+        placeholder="Mark something, or just write a comment"
         value={composer.text}
         onChange={(event) => {
           const text = event.target.value;
@@ -290,13 +299,11 @@ function CommentEntry(props: Location & NumberedComment & CommentActions) {
           onClick={() => props.onSelect(comment.key)}
         >
           <span
-            className={`rounded-full px-1.5 text-xs font-semibold ${comment.anchor ? "bg-mark text-black" : "border border-line text-muted"}`}
+            className={`rounded-full px-1.5 text-xs font-semibold ${comment.anchor || comment.span ? "bg-mark text-black" : "border border-line text-muted"}`}
           >
             {label}
           </span>
-          <span className="truncate text-xs text-muted">
-            {comment.anchor && summariseAnchor(comment.anchor)}
-          </span>
+          <span className="truncate text-xs text-muted">{summarisePlace(comment)}</span>
         </button>
         {props.onEdit && editing === null && (
           <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">

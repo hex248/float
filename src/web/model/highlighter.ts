@@ -1,35 +1,21 @@
 import {
-  BufferAttribute,
   DataTexture,
   FloatType,
   type Material,
+  type Matrix4,
   type Mesh,
   type PerspectiveCamera,
   RGBAFormat,
   type Scene,
-  Vector3,
   type WebGLRenderer,
 } from "three";
 import { MAX_SAMPLES } from "../../core/surface.ts";
 import { createStandIn, renderStandIns, type StandIn } from "./passes.ts";
+import { REST_ATTRIBUTE, type RestPose } from "./rest.ts";
 
 type Triple = [number, number, number];
-// all in world coordinates. `eye` is where the camera was when this spot was marked
+// all in world coordinates, with the model in its rest pose. `eye` is where the camera was when this spot was marked
 export type Spot = { position: Triple; normal: Triple; eye: Triple; size: number };
-
-// where the surface is before any shader moves it, so that marks stay on it however it moves
-const REST_ATTRIBUTE = "floatRest";
-
-function addRestPositions(mesh: Mesh): void {
-  if (mesh.geometry.hasAttribute(REST_ATTRIBUTE)) return;
-  const { count } = mesh.geometry.getAttribute("position");
-  const positions = new Float32Array(count * 3);
-  const position = new Vector3();
-  for (let index = 0; index < count; index++) {
-    mesh.getVertexPosition(index, position).toArray(positions, index * 3);
-  }
-  mesh.geometry.setAttribute(REST_ATTRIBUTE, new BufferAttribute(positions, 3));
-}
 
 // each spot covers what its patch of screen covered when it was marked, so slanted surfaces have no gaps
 const FRAGMENT = `
@@ -66,14 +52,14 @@ export class Highlighter {
     private readonly scene: Scene,
   ) {}
 
-  setMeshes(meshes: Mesh[]): void {
-    this.standIns = meshes.map((mesh) => {
-      addRestPositions(mesh);
-      return { mesh, materials: [mesh.material].flat().map((material) => this.createMaterial(material)) };
-    });
+  setMeshes(meshes: Mesh[], rest: RestPose): void {
+    this.standIns = meshes.map((mesh) => ({
+      mesh,
+      materials: [mesh.material].flat().map((material) => this.createMaterial(material, rest.matrixOf(mesh))),
+    }));
   }
 
-  private createMaterial(source: Material): Material {
+  private createMaterial(source: Material, restMatrix: Matrix4): Material {
     return createStandIn(source, {
       name: "float-highlight",
       parameters: {
@@ -83,10 +69,10 @@ export class Highlighter {
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       },
-      uniforms: this.uniforms,
+      uniforms: { ...this.uniforms, floatRestMatrix: { value: restMatrix } },
       vertex: {
-        head: `attribute vec3 ${REST_ATTRIBUTE};\nvarying vec3 vMarkPosition;`,
-        body: `  vMarkPosition = (modelMatrix * vec4(${REST_ATTRIBUTE}, 1.0)).xyz;`,
+        head: `attribute vec3 ${REST_ATTRIBUTE};\nuniform mat4 floatRestMatrix;\nvarying vec3 vMarkPosition;`,
+        body: `  vMarkPosition = (floatRestMatrix * vec4(${REST_ATTRIBUTE}, 1.0)).xyz;`,
       },
       fragment: {
         head: `uniform highp sampler2D markSpots;

@@ -60,8 +60,13 @@ surface, so it can be painted from several angles and does not depend on the mes
   using them in the next round keeps it. Time, resolution and the light can be passed in automatically. Marks are kept
   on the undisplaced mesh, so they follow the surface when a slider or the time moves it.
 - **Audio:** waveform timeline. WAV, MP3, OGG, FLAC.
-- **Video:** MP4 (H.264) and WebM.
-- Timed media share one timeline with play, loop, speed and frame stepping.
+- **Video:** MP4 (H.264) and WebM, with sound off for the older version when comparing. Codecs that browsers may not
+  play are refused when submitting.
+- **GIF:** decoded by float, since browsers cannot pause one.
+- **Animation:** every clip in a GLB, glTF or FBX file, and the rest pose. Marks are kept in the rest pose.
+- Timed media share one timeline with play, loop, speed and frame stepping. Marking pauses on the marked frame, and a
+  selected range is what plays until its comment is added. Frames count from 0, and are only named when every frame
+  of a video lasts equally long.
 
 ## Rounds
 

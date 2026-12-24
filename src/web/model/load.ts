@@ -107,7 +107,9 @@ async function loadObject(item: Item, fileUrl: FileUrl, manager: LoadingManager)
     }
     default: {
       const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
-      return (await loader.loadAsync(url)).scene;
+      const { scene, animations } = await loader.loadAsync(url);
+      scene.animations = animations;
+      return scene;
     }
   }
 }
@@ -152,6 +154,7 @@ export async function loadModel(item: Item, fileUrl: FileUrl, manager: LoadingMa
   });
   const upright = new Group();
   upright.add(object);
+  upright.animations = object.animations;
   if (item.asset.endsWith(".stl")) upright.rotation.x = -Math.PI / 2;
   upright.updateMatrixWorld(true);
   return upright;

@@ -1,10 +1,10 @@
 # float
 
-Iterate on visuals with an agent. The agent submits images or 3D models, you mark them up and comment in
-your browser, and the agent gets back what you said and exactly where you pointed.
+Iterate on visuals and audio with an agent. The agent submits images, 3D models, video or audio, you mark them up and
+comment in your browser, and the agent gets back what you said and exactly where you pointed.
 
-float is in progress and currently reviews images and models, with GLSL shaders. Audio and video are planned in
-[docs/spec.md](docs/spec.md).
+It reviews images, GIFs, models with their animations and GLSL shaders, video and audio. How it all works is described
+in [docs/spec.md](docs/spec.md).
 
 ## Install
 

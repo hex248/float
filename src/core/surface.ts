@@ -82,10 +82,13 @@ const MAX_LISTED = 8;
 
 export function surfaceDetails(anchor: ModelAnchor): string[] {
   const { camera, lighting, samples, surfaces } = anchor;
-  const moment = anchor.time === null ? "" : `, at ${round(anchor.time)}s`;
+  const moment = anchor.time === null ? "" : `, shader time ${round(anchor.time)}s`;
   const seen = `seen from ${formatVector(camera.position)} looking at ${formatVector(camera.target)}, ${lighting} lighting${moment}`;
   const shown = findCenter(samples)?.shown;
-  const moved = shown ? [`moved by the shader to ${formatVector(shown)}`] : [];
+  const moved = [
+    ...(shown ? [`seen at ${formatVector(shown)}, moved there by its animation or shader`] : []),
+    ...(anchor.bone === null ? [] : [`follows bone ${JSON.stringify(anchor.bone)}`]),
+  ];
   const [first] = samples;
   if (anchor.tool === "point" && first) {
     return [`normal ${formatVector(first.normal)}, triangle ${first.triangle}`, ...moved, seen];

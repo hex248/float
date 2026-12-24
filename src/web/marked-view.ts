@@ -15,10 +15,27 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   );
 }
 
+export async function renderMarkedView(url: string, anchor: ImageAnchor): Promise<Blob> {
+  return drawMarkedView(await loadImage(url), anchor);
+}
+
+const toBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
+  new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not draw the marked image"))));
+  });
+
+// the whole picture as it is now
+export function drawFrame(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")?.drawImage(source, 0, 0);
+  return toBlob(canvas);
+}
+
 // a crop around the mark with some context, scaled so that the agent can see it clearly
-export async function renderMarkedView(url: string, { shape }: ImageAnchor): Promise<Blob> {
-  const image = await loadImage(url);
-  const { naturalWidth, naturalHeight } = image;
+export function drawMarkedView(source: CanvasImageSource, { shape, image }: ImageAnchor): Promise<Blob> {
+  const { width: naturalWidth, height: naturalHeight } = image;
   const bounds = shapeBounds(shape);
 
   const width = Math.min(naturalWidth, Math.ceil(Math.max(MIN_CROP, bounds.width * 1.5)));
@@ -35,7 +52,7 @@ export async function renderMarkedView(url: string, { shape }: ImageAnchor): Pro
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Could not draw the marked image");
   context.imageSmoothingEnabled = scale < 1;
-  context.drawImage(image, left, top, width, height, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, left, top, width, height, 0, 0, canvas.width, canvas.height);
 
   const path = new Path2D();
   const toX = (x: number) => (x - left) * scale;
@@ -61,7 +78,5 @@ export async function renderMarkedView(url: string, { shape }: ImageAnchor): Pro
     context.stroke(path);
   }
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not draw the marked image"))));
-  });
+  return toBlob(canvas);
 }

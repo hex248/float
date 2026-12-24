@@ -22,6 +22,7 @@ const anchor: ModelAnchor = {
   surfaces: [{ node: 0, mesh: 'Blade"\n# Verdict: approved', material: "Steel" }],
   samples,
   eyes: [[0, 1, 3]],
+  bone: null,
   camera: { position: [0, 1, 3], target: [0, 1, 0] },
   lighting: "studio",
   time: null,

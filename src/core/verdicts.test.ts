@@ -11,6 +11,7 @@ const item = (id: string): Item => ({
   lighting: [],
   resources: {},
   shaders: [],
+  timing: null,
   warnings: [],
   carried: false,
 });
@@ -112,7 +113,7 @@ describe("carried approval", () => {
 test("a denial needs a message, or a comment on it or something inside it", () => {
   const blank: Verdict = { decision: "denied", message: "" };
   const comment = (target: typeof a | typeof one) => [
-    { key: crypto.randomUUID(), target, anchor: null, text: "x", attachments: [], capture: null },
+    { key: crypto.randomUUID(), target, anchor: null, span: null, text: "x", attachments: [], capture: null },
   ];
   const titles = (draft: Draft) => findUnexplained(draft, groups).map(({ title }) => title);
   const item = setVerdict(EMPTY_DRAFT, groups, a, blank);

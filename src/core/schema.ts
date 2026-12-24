@@ -4,7 +4,7 @@ import { MAX_SAMPLES } from "./surface.ts";
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
 // ".r0" and so on mark files that a model needs, so they cannot clash with another item's file
 export const ASSET_PATTERN =
-  /^[a-z0-9][a-z0-9-]{0,79}(\.r\d+)?\.(png|jpg|webp|glb|gltf|obj|fbx|stl|ply|bin|mtl|glsl)$/;
+  /^[a-z0-9][a-z0-9-]{0,79}(\.r\d+)?\.(png|jpg|webp|glb|gltf|obj|fbx|stl|ply|bin|mtl|glsl|gif|mp4|webm|wav|mp3|ogg|flac)$/;
 
 export const LIGHTING = ["studio", "daylight", "sunset", "night", "flat"] as const;
 const lightingSchema = z.enum(LIGHTING);
@@ -136,17 +136,25 @@ const shaderSchema = z.object({
 });
 export type Shader = z.infer<typeof shaderSchema>;
 
+// how to turn a time into a frame number. gifs list when each frame starts, as they can differ in length
+const timingSchema = z.object({
+  fps: finite.positive().nullable(),
+  starts: z.array(finite.nonnegative()).nullable(),
+});
+export type Timing = z.infer<typeof timingSchema>;
+
 const itemSchema = z.object({
   id: idSchema,
   title: z.string(),
   source: z.string(),
   asset: assetSchema,
-  kind: z.enum(["image", "model"]).default("image"),
+  kind: z.enum(["image", "model", "gif", "video", "audio"]).default("image"),
   // the setups offered for a model, starting with the one shown first
   lighting: z.array(lightingSchema).default([]),
   // files a model needs, by the name the model uses for them
   resources: z.record(z.string(), assetSchema).default({}),
   shaders: z.array(shaderSchema).default([]),
+  timing: timingSchema.nullable().default(null),
   warnings: z.array(z.string()).default([]),
   // approved in an earlier round, and the file has not changed since
   carried: z.boolean().default(false),
@@ -229,6 +237,8 @@ const modelAnchorSchema = z.object({
   samples: z.array(sampleSchema).min(1).max(MAX_SAMPLES),
   // where the camera was for each stroke
   eyes: z.array(vec3).min(1).max(MAX_SAMPLES),
+  // the bone that moves the middle of the mark the most
+  bone: z.string().max(300).nullable().default(null),
   camera: cameraSchema,
   lighting: lightingSchema,
   // in seconds, for shaders that move
@@ -238,6 +248,17 @@ export type ModelAnchor = z.infer<typeof modelAnchorSchema>;
 
 const anchorSchema = z.union([modelAnchorSchema, imageAnchorSchema]);
 export type Anchor = z.infer<typeof anchorSchema>;
+
+// a moment, or a range if it has an end. in seconds
+const spanSchema = z
+  .object({
+    start: finite.nonnegative(),
+    end: finite.positive().nullable(),
+    // the animation of a model that was playing
+    clip: z.string().max(300).nullable(),
+  })
+  .refine(({ start, end }) => end === null || end > start, "a range has to end after it starts");
+export type Span = z.infer<typeof spanSchema>;
 
 const targetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("batch") }),
@@ -250,9 +271,10 @@ const commentSchema = z.object({
   key: z.uuid(),
   target: targetSchema,
   anchor: anchorSchema.nullable(),
+  span: spanSchema.nullable().default(null),
   text: z.string().max(20_000),
   attachments: z.array(assetSchema).max(20),
-  // a picture of the marked model, taken when it was marked. images are drawn when submitting instead
+  // a picture of what was marked, taken at the time. still images are drawn when submitting instead
   capture: assetSchema.nullable().default(null),
 });
 export type Comment = z.infer<typeof commentSchema>;
@@ -285,6 +307,7 @@ const feedbackCommentSchema = z.object({
   id: z.string(),
   text: z.string(),
   anchor: anchorSchema.nullable(),
+  span: spanSchema.nullable().default(null),
   markedView: z.string().nullable(),
   attachments: z.array(z.string()),
 });
@@ -312,6 +335,7 @@ export const feedbackSchema = outcomeSchema.extend({
           id: idSchema,
           title: z.string(),
           source: z.string(),
+          timing: timingSchema.nullable().default(null),
           carried: z.boolean().default(false),
           // was approved in an earlier round, until the user changed their mind
           reversed: z.boolean().default(false),

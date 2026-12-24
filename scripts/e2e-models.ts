@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { BoxGeometry } from "three";
 
-type Context = {
+export type Context = {
   dir: string;
   shots: string | undefined;
   page: Page;
@@ -14,14 +14,15 @@ type Context = {
 };
 
 // 2 units wide, standing on the ground, with its buffer and texture in separate files
-async function writeBox(dir: string, name: string): Promise<void> {
+export async function writeBox(dir: string, name: string, slides = false): Promise<void> {
   const geometry = new BoxGeometry(2, 2, 2);
   const { position, normal, uv } = geometry.attributes;
   const { index } = geometry;
   assert(position && normal && uv && index);
-  const parts = [position.array, normal.array, uv.array, index.array].map((array) =>
-    Buffer.from(array.buffer, array.byteOffset, array.byteLength),
-  );
+  // a second along the x axis for every unit
+  const slide = [new Float32Array([0, 2]), new Float32Array([0, 1, 0, 2, 1, 0])];
+  const arrays = [position.array, normal.array, uv.array, index.array, ...(slides ? slide : [])];
+  const parts = arrays.map((array) => Buffer.from(array.buffer, array.byteOffset, array.byteLength));
   let byteOffset = 0;
   const bufferViews = parts.map(({ byteLength }) => {
     const view = { buffer: 0, byteOffset, byteLength };
@@ -52,7 +53,17 @@ async function writeBox(dir: string, name: string): Promise<void> {
       accessor(1, "VEC3", normal.count),
       accessor(2, "VEC2", uv.count),
       accessor(3, "SCALAR", index.count),
+      ...(slides ? [{ ...accessor(4, "SCALAR", 2), min: [0], max: [2] }, accessor(5, "VEC3", 2)] : []),
     ],
+    ...(slides && {
+      animations: [
+        {
+          name: "Slide",
+          channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
+          samplers: [{ input: 4, output: 5 }],
+        },
+      ],
+    }),
   };
   await writeFile(join(dir, `${name}.gltf`), JSON.stringify(gltf));
 }
@@ -165,11 +176,11 @@ export async function reviewShaders({ dir, shots, page, run, shot }: Context): P
   if (shots) await writeFile(join(shots, "shader-feedback.md"), text);
   assert.match(text, /Tuned: wear of "Red Paint" from 0\.2 to 0\.6/);
   assert.match(text, /Tuned: push of "Red Paint" from 0\.5 to 0/);
-  assert.match(text, /daylight lighting, at [\d.]+s|studio lighting, at [\d.]+s/);
+  assert.match(text, /studio lighting, shader time [\d.]+s/);
   // the position is on the mesh itself, and where it was seen is half a unit to the side
   const numbers = (pattern: RegExp) => pattern.exec(text)?.[1]?.split(", ").map(Number) ?? [];
   const position = numbers(/around \((.+?)\)/);
-  const shown = numbers(/moved by the shader to \((.+?)\)/);
+  const shown = numbers(/seen at \((.+?)\), moved/);
   const distances = shown.map((value, axis) => value - (position[axis] ?? 0));
   assert.equal(distances.length, 3);
   assert(

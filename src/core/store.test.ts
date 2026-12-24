@@ -18,6 +18,7 @@ const comment = (change: Partial<Comment>): Comment => ({
   key: crypto.randomUUID(),
   target: { kind: "batch" },
   anchor: null,
+  span: null,
   text: "",
   attachments: [],
   capture: null,

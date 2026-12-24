@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { reviewModels, reviewShaders } from "./e2e-models.ts";
+import { reviewTimeline } from "./e2e-timeline.ts";
 
 const flo = resolve("dist/flo");
 const shots = process.env.FLOAT_SHOTS;
@@ -247,6 +248,7 @@ try {
 
   await reviewModels({ dir, shots, page, run, shot });
   await reviewShaders({ dir, shots, page, run, shot });
+  await reviewTimeline({ dir, shots, page, run, shot });
 
   // when reachable from elsewhere, only the full link works
   const remote = await run("submit", "wave.png", "--host", "0.0.0.0");

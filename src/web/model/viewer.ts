@@ -9,20 +9,20 @@ import {
   Sphere,
   SRGBColorSpace,
   TOUCH,
-  Triangle,
   Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Camera, Item, Lighting, ModelAnchor, SurfaceSample, Tuning, Vec3 } from "../../core/schema.ts";
-import { MAX_SAMPLES } from "../../core/surface.ts";
-import { type Clock, readClock, stopClock } from "../clock.ts";
+import { findCenter, MAX_SAMPLES } from "../../core/surface.ts";
+import { Animator, type ClipInfo, strongestBone } from "./animation.ts";
 import { Highlighter } from "./highlighter.ts";
 import { LightingRig } from "./lighting.ts";
 import { createManager, type FileUrl, loadModel, meshName } from "./load.ts";
 import { MESH_LAYER } from "./passes.ts";
 import { type Hit, TrianglePicker } from "./picker.ts";
+import { type Corners, pointOn, posedTriangle, RestPose, rotationBetween } from "./rest.ts";
 import { createAutomaticValues, readShaderError, ShaderSet, usesTime } from "./shaders.ts";
 
 export type Position = { x: number; y: number };
@@ -31,19 +31,22 @@ type ModelMark = { key: string; anchor: ModelAnchor };
 type Surface = ModelAnchor["surfaces"][number];
 // what samples refer to by index, added to as they are taken
 type Shared = Pick<ModelAnchor, "surfaces" | "eyes">;
+// what is playing. a null clip is the rest pose
+export type Moment = { read: () => number; isPlaying: boolean; clip: string | null };
 
 // across the shorter side, so a saved view shows the same things in a stage of another shape
 const FIELD_OF_VIEW = 35;
 const MARK_COLOR = "#ffd60a";
 const ENOUGH_SAMPLES = 90;
 const CAPTURE_SIZE = 1400;
+const CLIP_CHECKS = 5;
 // passed to the controls for a button that should do nothing
 const NOTHING = null;
 
 const round = (value: number) => Number(value.toPrecision(5));
 const toVec3 = ({ x, y, z }: Vector3): Vec3 => [round(x), round(y), round(z)];
 
-function triangleVertices({ mesh, triangle }: Pick<Hit, "mesh" | "triangle">): [number, number, number] {
+function triangleVertices({ mesh, triangle }: Pick<Hit, "mesh" | "triangle">): Corners {
   const { index } = mesh.geometry;
   const at = (corner: number) => (index ? index.getX(triangle * 3 + corner) : triangle * 3 + corner);
   return [at(0), at(1), at(2)];
@@ -82,7 +85,9 @@ export class ModelViewer {
   private shaders: ShaderSet | null = null;
   private shaderError: string | null = null;
   private hasTime = false;
-  private clock: Clock = stopClock(0);
+  private rest = new RestPose([]);
+  private animator: Animator | null = null;
+  private moment: Moment = { read: () => 0, isPlaying: false, clip: null };
   private tuning: Tuning[] = [];
 
   constructor(
@@ -124,13 +129,16 @@ export class ModelViewer {
     this.observer.observe(container);
   }
 
-  async load(item: Item, fileUrl: FileUrl): Promise<void> {
+  async load(item: Item, fileUrl: FileUrl): Promise<ClipInfo[]> {
     const manager = createManager(item, fileUrl);
     const [model, shaders] = await Promise.all([
       loadModel(item, fileUrl, manager),
       ShaderSet.load(item, fileUrl, manager, this.automatic),
     ]);
-    if (this.isDisposed) return shaders.dispose();
+    if (this.isDisposed) {
+      shaders.dispose();
+      return [];
+    }
     this.shaders = shaders;
     this.hasTime = usesTime(item);
     shaders.apply(model);
@@ -142,18 +150,37 @@ export class ModelViewer {
       if (child instanceof Mesh) this.meshes.push(child);
     });
     if (this.meshes.length === 0) throw new Error("There is nothing to show in it.");
-    // precise, because skinned and rotated meshes have loose boxes
-    new Box3().setFromObject(model, true).getBoundingSphere(this.bounds);
-    if (!(this.bounds.radius > 0)) this.bounds.radius = 1;
+    this.rest = new RestPose(this.meshes);
+    this.animator = new Animator(model);
+    this.measure(model, this.animator);
     this.controls.minDistance = this.bounds.radius * 0.02;
     this.controls.maxDistance = this.bounds.radius * 40;
-    for (const mesh of this.meshes) mesh.layers.enable(MESH_LAYER);
+    for (const mesh of this.meshes) {
+      mesh.layers.enable(MESH_LAYER);
+      // three.js only measures a mesh once, and would hide it when an animation moves it away from there
+      if (this.animator.clips.length > 0) mesh.frustumCulled = false;
+    }
     this.picker.setMeshes(this.meshes);
-    this.highlighter.setMeshes(this.meshes);
+    this.highlighter.setMeshes(this.meshes, this.rest);
     this.setLighting(this.lighting);
     this.applyView();
     this.draw();
     if (this.shaderError) throw new Error(this.shaderError);
+    return this.animator.clips;
+  }
+
+  // includes everywhere that the first clip goes, so that it does not walk out of view
+  private measure(model: Group, animator: Animator): void {
+    // precise, because skinned and rotated meshes have loose boxes
+    const box = new Box3().setFromObject(model, true);
+    const [clip] = animator.clips;
+    for (let step = 0; clip && step < CLIP_CHECKS; step++) {
+      animator.pose(clip.name, (clip.duration * step) / CLIP_CHECKS);
+      box.union(new Box3().setFromObject(model, true));
+    }
+    animator.pose(null, 0);
+    box.getBoundingSphere(this.bounds);
+    if (!(this.bounds.radius > 0)) this.bounds.radius = 1;
   }
 
   setTuning(tuning: Tuning[]): void {
@@ -163,13 +190,22 @@ export class ModelViewer {
     this.requestDraw();
   }
 
-  setClock(clock: Clock): void {
-    this.clock = clock;
+  setMoment(moment: Moment): void {
+    this.moment = moment;
     this.requestDraw();
   }
 
+  // the moment that is on screen
+  get time(): number {
+    return this.automatic.time.value;
+  }
+
   private get isAnimating(): boolean {
-    return this.hasTime && this.clock.isPlaying;
+    return this.moment.isPlaying && (this.hasTime || this.moment.clip !== null);
+  }
+
+  private get isDisplaced(): boolean {
+    return this.item?.shaders.some(({ vertex }) => vertex) ?? false;
   }
 
   setLighting(lighting: Lighting): void {
@@ -260,8 +296,9 @@ export class ModelViewer {
   private draw(): void {
     if (!this.model || this.isDisposed) return;
     // only moves on here, so a mark and its picture show the same moment
-    const time = this.hasTime ? readClock(this.clock) : 0;
-    if (time !== this.automatic.time.value) {
+    const time = this.hasTime || this.moment.clip !== null ? this.moment.read() : 0;
+    const isPosed = this.animator?.pose(this.moment.clip, time);
+    if (isPosed || time !== this.automatic.time.value) {
       this.automatic.time.value = time;
       this.picker.invalidate();
     }
@@ -281,8 +318,8 @@ export class ModelViewer {
   private updateClipping(): void {
     const { center, radius } = this.bounds;
     const distance = this.camera.position.distanceTo(center);
-    // shaders can push the surface out past the model's own bounds
-    const reach = radius * (this.item?.shaders.some(({ vertex }) => vertex) ? 4 : 1.1);
+    // shaders and other clips can move the surface out past the bounds
+    const reach = radius * (this.isDisplaced || this.animator?.clips.length ? 4 : 1.1);
     this.camera.near = Math.max(distance - reach, radius * 0.002);
     this.camera.far = distance + reach;
     this.camera.updateProjectionMatrix();
@@ -296,25 +333,16 @@ export class ModelViewer {
     return this.picker.pick(this.camera, width, height, position.x, position.y);
   }
 
-  private triangleOf(mesh: Mesh, triangle: number): Triangle {
-    const [a, b, c] = triangleVertices({ mesh, triangle }).map((vertex) =>
-      mesh.getVertexPosition(vertex, new Vector3()).applyMatrix4(mesh.matrixWorld),
-    ) as [Vector3, Vector3, Vector3];
-    return new Triangle(a, b, c);
-  }
-
   // `spacing` is the distance between neighbouring samples in pixels, which decides how much each one covers
   private sampleAt(position: Position, spacing: number, shared: Shared): SurfaceSample | null {
     const hit = this.hitAt(position);
     if (!hit || !this.model) return null;
     const vertices = triangleVertices(hit);
-    const triangle = this.triangleOf(hit.mesh, hit.triangle);
-    const { a, b, c } = triangle;
     const { weights } = hit;
-    const point = new Vector3()
-      .addScaledVector(a, weights.x)
-      .addScaledVector(b, weights.y)
-      .addScaledVector(c, weights.z);
+    // marks are kept as they would be in the rest pose, which is the same whenever they were made
+    const triangle = this.rest.triangle(hit.mesh, vertices);
+    const posed = posedTriangle(hit.mesh, vertices);
+    const point = pointOn(triangle, weights);
     const normal = triangle.getNormal(new Vector3());
     if (!hit.isFront) normal.negate();
 
@@ -344,11 +372,15 @@ export class ModelViewer {
     const pixel =
       (2 * Math.tan((this.camera.fov * Math.PI) / 360) * hit.shown.distanceTo(this.camera.position)) /
       this.size.height;
-    const eye = toVec3(this.toFile(this.camera.position.clone()));
+    const sight = this.camera.position.clone().sub(pointOn(posed, weights));
+    const isPosed = !posed.equals(triangle);
+    if (isPosed) sight.applyMatrix4(rotationBetween(posed, triangle));
+    const eye = toVec3(this.toFile(isPosed ? sight.add(point) : this.camera.position.clone()));
     let eyeIndex = eyes.findIndex((entry) => entry.every((value, axis) => value === eye[axis]));
     if (eyeIndex < 0) eyeIndex = eyes.push(eye) - 1;
     // reaches the corners of its square of screen
-    const size = pixel * spacing * 0.9;
+    const stretch = Math.sqrt(triangle.getArea() / Math.max(posed.getArea(), Number.EPSILON));
+    const size = pixel * spacing * 0.9 * (isPosed ? Math.min(stretch, 100) : 1);
     // reading the depth back is not exact, so only a real move counts
     const isMoved = hit.shown.distanceTo(point) > Math.max(pixel * 4, this.bounds.radius * 0.002);
     const toFile = this.model.matrixWorld.clone().invert();
@@ -365,11 +397,14 @@ export class ModelViewer {
   }
 
   private createAnchor(tool: ModelAnchor["tool"], shared: Shared, samples: SurfaceSample[]): ModelAnchor {
+    const center = findCenter(samples);
+    const spot = center && this.findSpot(shared, center);
     return {
       kind: "model",
       tool,
       ...shared,
       samples,
+      bone: spot ? strongestBone(spot.mesh, triangleVertices(spot), spot.weights) : null,
       camera: this.currentView(),
       lighting: this.lighting,
       time: this.hasTime ? this.automatic.time.value : null,
@@ -441,14 +476,20 @@ export class ModelViewer {
   // while the camera is moving, as it is too slow to work out for every frame
   locate(anchor: ModelAnchor, sample: SurfaceSample): Position & { isHidden: boolean | null } {
     const { width, height } = this.size;
-    const found = this.isMoving || this.isAnimating ? null : this.findMoved(anchor, sample);
+    const isBusy = this.isMoving || this.isAnimating;
+    const spot = this.findSpot(anchor, sample);
+    const found = !isBusy && this.isDisplaced && spot && this.picker.find(this.camera, width, height, spot);
     if (found) return { ...found, isHidden: false };
-    const world = this.toWorld(sample.shown ?? sample.position);
+    const isAnimated = this.animator !== null && this.animator.clips.length > 0;
+    const world =
+      spot && (isAnimated || !this.isDisplaced)
+        ? pointOn(posedTriangle(spot.mesh, triangleVertices(spot)), spot.weights)
+        : this.toWorld(sample.shown ?? sample.position);
     const projected = world.clone().project(this.camera);
     const x = ((projected.x + 1) / 2) * width;
     const y = ((1 - projected.y) / 2) * height;
     if (projected.z > 1 || projected.z < -1) return { x, y, isHidden: true };
-    if (this.isMoving || this.isAnimating) return { x, y, isHidden: null };
+    if (isBusy) return { x, y, isHidden: null };
     const inFront = this.hitAt({ x, y });
     if (!inFront) return { x, y, isHidden: false };
     const depth = (point: Vector3) => point.distanceTo(this.camera.position);
@@ -456,18 +497,17 @@ export class ModelViewer {
     return { x, y, isHidden };
   }
 
-  // a slider or the time may have moved the surface since it was marked
-  private findMoved({ surfaces }: ModelAnchor, sample: SurfaceSample): Position | null {
-    if (!this.item?.shaders.some(({ vertex }) => vertex)) return null;
-    const mesh = this.meshes[surfaces[sample.surface]?.node ?? -1];
+  // which part of the surface a sample is on, as a slider or the time may have moved it since it was marked
+  private findSpot(
+    { surfaces }: Shared,
+    { surface, triangle, position }: SurfaceSample,
+  ): Pick<Hit, "mesh" | "triangle" | "weights"> | null {
+    const mesh = this.meshes[surfaces[surface]?.node ?? -1];
     if (!mesh) return null;
-    const { width, height } = this.size;
-    const { triangle } = sample;
-    const weights = this.triangleOf(mesh, triangle).getBarycoord(
-      this.toWorld(sample.position),
-      new Vector3(),
-    );
-    return weights && this.picker.find(this.camera, width, height, { mesh, triangle, weights });
+    const weights = this.rest
+      .triangle(mesh, triangleVertices({ mesh, triangle }))
+      .getBarycoord(this.toWorld(position), new Vector3());
+    return weights && { mesh, triangle, weights };
   }
 
   private drawMark(anchor: ModelAnchor, isActive: boolean): void {
@@ -484,12 +524,12 @@ export class ModelViewer {
   }
 
   // what the user sees now, with only this one mark on it
-  async capture(anchor: ModelAnchor): Promise<Blob> {
+  async capture(anchor: ModelAnchor | null): Promise<Blob> {
     const { width, height } = this.size;
     const ratio = Math.min(Math.max(CAPTURE_SIZE / Math.max(width, height), 1), 2);
     const picture = document.createElement("canvas");
     this.renderer.setPixelRatio(ratio);
-    this.render([{ key: "capture", anchor }], "capture");
+    this.render(anchor ? [{ key: "capture", anchor }] : [], "capture");
     const canvas = this.renderer.domElement;
     picture.width = canvas.width;
     picture.height = canvas.height;
@@ -499,8 +539,8 @@ export class ModelViewer {
     this.renderer.setPixelRatio(devicePixelRatio);
     this.draw();
 
-    const [first] = anchor.samples;
-    if (context && first && anchor.tool === "point") {
+    const [first] = anchor?.samples ?? [];
+    if (context && first && anchor?.tool === "point") {
       const { x, y } = this.locate(anchor, first);
       context.beginPath();
       context.arc(x * ratio, y * ratio, 14, 0, Math.PI * 2);
