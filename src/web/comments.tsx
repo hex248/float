@@ -1,0 +1,311 @@
+import { Paperclip, Pencil, Trash2, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { describeShape } from "../core/feedback.ts";
+import type { Anchor, Comment, Group, Item, Target } from "../core/schema.ts";
+import { sameTarget, targetKey } from "../core/verdicts.ts";
+import { fileUrl, uploadAttachment } from "./api.ts";
+import { Button, IconButton } from "./ui.tsx";
+
+export type Composer = { target: Target; anchor: Anchor | null; text: string; attachments: string[] };
+
+export const emptyComposer = (target: Target): Composer => ({
+  target,
+  anchor: null,
+  text: "",
+  attachments: [],
+});
+
+export const hasContent = (composer: Composer) =>
+  composer.anchor !== null || composer.text.trim() !== "" || composer.attachments.length > 0;
+
+type Location = { reviewId: string; round: number };
+
+export function CommentComposer(
+  props: Location & {
+    composer: Composer;
+    item: Item;
+    group: Group;
+    onChange: (change: (composer: Composer) => Composer) => void;
+    onAdd: () => void;
+  },
+) {
+  const { composer, item, group, onChange } = props;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [uploading, setUploading] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (composer.anchor) input.current?.focus();
+  }, [composer.anchor]);
+
+  const options: { target: Target; label: string }[] = [
+    { target: { kind: "item", id: item.id }, label: "This item" },
+    { target: { kind: "group", id: group.id }, label: "Group" },
+    { target: { kind: "batch" }, label: "Everything" },
+  ];
+  const canAdd = uploading === 0 && (composer.text.trim() !== "" || composer.attachments.length > 0);
+
+  async function attach(files: Iterable<File>) {
+    setError(null);
+    for (const file of files) {
+      setUploading((count) => count + 1);
+      try {
+        const { asset } = await uploadAttachment(props.reviewId, props.round, file);
+        onChange((latest) => ({ ...latest, attachments: [...latest.attachments, asset] }));
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Could not attach the image");
+      } finally {
+        setUploading((count) => count - 1);
+      }
+    }
+  }
+
+  return (
+    <form
+      className="border-b border-line p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canAdd) props.onAdd();
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        attach(event.dataTransfer.files);
+      }}
+    >
+      {composer.anchor ? (
+        <div className="mb-2 flex items-center gap-2">
+          <span className="min-w-0 flex-1 text-mark">
+            On {composer.target.kind === "item" && composer.target.id}: {describeShape(composer.anchor.shape)}
+          </span>
+          <IconButton
+            label="Remove the mark"
+            onClick={() => onChange((latest) => ({ ...latest, anchor: null }))}
+          >
+            <X size={15} />
+          </IconButton>
+        </div>
+      ) : (
+        <fieldset className="mb-2 flex gap-1">
+          <legend className="sr-only">Comment on</legend>
+          {options.map(({ target, label }) => (
+            <label
+              key={target.kind}
+              className={`cursor-pointer rounded px-2 py-1 has-focus-visible:outline-2 has-focus-visible:outline-mark ${composer.target.kind === target.kind ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+            >
+              <input
+                type="radio"
+                name="target"
+                className="sr-only"
+                checked={composer.target.kind === target.kind}
+                onChange={() => onChange((latest) => ({ ...latest, target }))}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <textarea
+        ref={input}
+        aria-label="Comment"
+        rows={3}
+        maxLength={20_000}
+        placeholder="Mark a spot on the image, or just write a comment"
+        value={composer.text}
+        onChange={(event) => {
+          const text = event.target.value;
+          onChange((latest) => ({ ...latest, text }));
+        }}
+        onPaste={(event) => {
+          if (event.clipboardData.files.length === 0) return;
+          event.preventDefault();
+          attach(event.clipboardData.files);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}
+        className="block w-full resize-y rounded border border-line bg-raised p-2 placeholder:text-muted"
+      />
+      <Attachments {...props} assets={composer.attachments}>
+        {(asset) => (
+          <IconButton
+            label="Remove attachment"
+            className="absolute top-0 right-0 size-6! bg-panel"
+            onClick={() =>
+              onChange((latest) => ({
+                ...latest,
+                attachments: latest.attachments.filter((other) => other !== asset),
+              }))
+            }
+          >
+            <X size={13} />
+          </IconButton>
+        )}
+      </Attachments>
+      {error && <p className="mt-2 text-deny">{error}</p>}
+      <div className="mt-2 flex items-center justify-between">
+        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2 text-muted hover:bg-raised hover:text-text has-focus-visible:outline-2 has-focus-visible:outline-mark">
+          <Paperclip size={15} /> {uploading > 0 ? "Attaching..." : "Attach images"}
+          <input
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp"
+            className="sr-only"
+            onChange={async (event) => {
+              const element = event.currentTarget;
+              await attach([...(element.files ?? [])]);
+              element.value = "";
+            }}
+          />
+        </label>
+        <Button type="submit" tone="primary" disabled={!canAdd}>
+          Add comment
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Attachments(props: Location & { assets: string[]; children?: (asset: string) => ReactNode }) {
+  if (props.assets.length === 0) return null;
+  return (
+    <ul className="mt-2 flex flex-wrap gap-2">
+      {props.assets.map((asset) => {
+        const url = fileUrl(props.reviewId, props.round, "attachments", asset);
+        return (
+          <li key={asset} className="relative">
+            <a href={url} target="_blank" rel="noreferrer">
+              <img src={url} alt="Attachment" className="size-16 rounded border border-line object-cover" />
+            </a>
+            {props.children?.(asset)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export type NumberedComment = { comment: Comment; label: string };
+
+export function CommentList(
+  props: Location & {
+    comments: NumberedComment[];
+    item: Item;
+    group: Group;
+    activeKey: string | null;
+    readOnly: boolean;
+    onSelect: (key: string) => void;
+    onEdit: (key: string, text: string) => void;
+    onDelete: (key: string) => void;
+  },
+) {
+  const sections: { target: Target; title: string }[] = [
+    { target: { kind: "item", id: props.item.id }, title: props.item.title },
+    { target: { kind: "group", id: props.group.id }, title: `Group: ${props.group.title}` },
+    { target: { kind: "batch" }, title: "Everything" },
+  ];
+  const filled = sections
+    .map((section) => ({
+      ...section,
+      comments: props.comments.filter(({ comment }) => sameTarget(comment.target, section.target)),
+    }))
+    .filter((section) => section.comments.length > 0);
+
+  if (filled.length === 0) return <p className="p-3 text-muted">No comments here yet.</p>;
+  return filled.map((section) => (
+    <section key={targetKey(section.target)} className="p-3">
+      <h3 className="mb-1 truncate text-muted">{section.title}</h3>
+      <ul>
+        {section.comments.map((numbered) => (
+          <CommentEntry key={numbered.comment.key} {...props} {...numbered} />
+        ))}
+      </ul>
+    </section>
+  ));
+}
+
+function CommentEntry(
+  props: Location &
+    NumberedComment & {
+      activeKey: string | null;
+      readOnly: boolean;
+      onSelect: (key: string) => void;
+      onEdit: (key: string, text: string) => void;
+      onDelete: (key: string) => void;
+    },
+) {
+  const { comment, label } = props;
+  const [editing, setEditing] = useState<string | null>(null);
+  const entry = useRef<HTMLLIElement>(null);
+  const isActive = props.activeKey === comment.key;
+
+  useEffect(() => {
+    if (isActive) entry.current?.scrollIntoView({ block: "nearest" });
+  }, [isActive]);
+
+  function save() {
+    const text = (editing ?? "").trim();
+    if (text || comment.attachments.length > 0) props.onEdit(comment.key, text);
+    setEditing(null);
+  }
+
+  return (
+    <li ref={entry} className={`group rounded p-2 ${isActive ? "bg-raised" : ""}`}>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          onClick={() => props.onSelect(comment.key)}
+        >
+          <span
+            className={`rounded-full px-1.5 text-xs font-semibold ${comment.anchor ? "bg-mark text-black" : "border border-line text-muted"}`}
+          >
+            {label}
+          </span>
+          <span className="truncate text-xs text-muted">
+            {comment.anchor && describeShape(comment.anchor.shape)}
+          </span>
+        </button>
+        {!props.readOnly && editing === null && (
+          <span className="flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+            <IconButton label={`Edit comment ${label}`} onClick={() => setEditing(comment.text)}>
+              <Pencil size={14} />
+            </IconButton>
+            <IconButton label={`Delete comment ${label}`} onClick={() => props.onDelete(comment.key)}>
+              <Trash2 size={14} />
+            </IconButton>
+          </span>
+        )}
+      </div>
+      {editing === null ? (
+        <p className="mt-1 break-words whitespace-pre-wrap">{comment.text}</p>
+      ) : (
+        <div className="mt-1">
+          <textarea
+            aria-label={`Edit comment ${label}`}
+            // biome-ignore lint/a11y/noAutofocus: the user just asked to edit this text
+            autoFocus
+            rows={3}
+            maxLength={20_000}
+            value={editing}
+            onChange={(event) => setEditing(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setEditing(null);
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) save();
+            }}
+            className="block w-full resize-y rounded border border-line bg-panel p-2"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button onClick={() => setEditing(null)}>Cancel</Button>
+            <Button tone="primary" onClick={save}>
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+      <Attachments {...props} assets={comment.attachments} />
+    </li>
+  );
+}

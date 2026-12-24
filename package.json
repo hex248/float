@@ -1,0 +1,30 @@
+{
+  "name": "float",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "flo": "bun src/cli/main.ts",
+    "build": "bun scripts/build.ts",
+    "check": "biome check . && bun run typecheck && bun test src",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test src",
+    "test:e2e": "bun scripts/e2e.ts"
+  },
+  "dependencies": {
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "bun-plugin-tailwind": "^0.1.2",
+    "playwright-core": "^1.66.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2"
+  }
+}
