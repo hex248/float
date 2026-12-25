@@ -23,7 +23,8 @@ type Rgb = [number, number, number];
 // about how bright the studio room is on average
 const ROOM: Rgb = [1, 1, 1];
 type Setup = {
-  background: string;
+  // without one, it is the same as the page around it
+  background?: string;
   // strength of the light that comes from all around
   ambient: number;
   // light from above, from the horizon and from below, in linear values. studio uses a room instead
@@ -34,7 +35,6 @@ type Setup = {
 // tuned so that a white model keeps its shape instead of clipping
 const SETUPS: Record<Lighting, Setup> = {
   studio: {
-    background: "#262626",
     ambient: 0.4,
     sun: { color: "#ffffff", intensity: 1.3, direction: [-0.6, 1, 0.8] },
   },
@@ -58,7 +58,6 @@ const SETUPS: Record<Lighting, Setup> = {
   },
   // the same light from everywhere, which shows textures as they are
   flat: {
-    background: "#262626",
     ambient: 1,
     sky: { top: [1, 1, 1], horizon: [1, 1, 1], ground: [1, 1, 1] },
   },
@@ -91,6 +90,7 @@ function createSky({ top, horizon, ground }: NonNullable<Setup["sky"]>): Scene {
 export class LightingRig {
   private readonly environments = new Map<Lighting, Texture>();
   private readonly sun = new DirectionalLight();
+  backdrop = "#262626";
 
   constructor(
     private readonly renderer: WebGLRenderer,
@@ -116,7 +116,7 @@ export class LightingRig {
     const { background, ambient, sun } = SETUPS[lighting];
     this.scene.environment = this.environment(lighting);
     this.scene.environmentIntensity = ambient;
-    this.scene.background = new Color(background);
+    this.scene.background = new Color(background ?? this.backdrop);
     this.renderer.toneMapping = lighting === "flat" ? NoToneMapping : NeutralToneMapping;
     this.renderer.shadowMap.enabled = true;
 

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { reviewModels, reviewShaders } from "./e2e-models.ts";
+import { reviewModels, reviewShaders, uncover } from "./e2e-models.ts";
 import { reviewTimeline } from "./e2e-timeline.ts";
 
 const flo = resolve("dist/flo");
@@ -81,6 +81,7 @@ try {
   const waiting = run("wait", id);
 
   await page.goto(url);
+  await uncover(page);
   await page.getByText("800 x 600").waitFor();
   const stage = page.getByTestId("stage");
   const image = await stage.locator("img").boundingBox();
@@ -152,6 +153,7 @@ try {
   // drafts survive a reload
   await page.waitForTimeout(600);
   await page.reload();
+  await uncover(page);
   await page.getByText("800 x 600").waitFor();
   await page.getByText("Soften this edge").waitFor();
   await shot("review");
@@ -247,7 +249,7 @@ try {
   await before.waitFor({ state: "detached" });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText("800 x 600, 45%").waitFor();
+  await page.getByText("800 x 600, 38%").waitFor();
   await shot("narrow");
   await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -264,6 +266,7 @@ try {
   await page.getByText("Open the full link that flo printed").waitFor();
   await page.goto("about:blank");
   await page.goto(remoteUrl);
+  await uncover(page);
   await page.getByText("800 x 600").waitFor();
   assert(!page.url().includes("token"));
 

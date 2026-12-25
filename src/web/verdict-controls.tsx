@@ -1,8 +1,14 @@
-import { Check, Circle, CircleCheck, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { useState } from "react";
 import type { Draft, Group, Item, Target, Verdict } from "../core/schema.ts";
 import { canJudge, findPick, findUndecided, setVerdict, verdictFor } from "../core/verdicts.ts";
+import { ClayButton } from "./clay.tsx";
+import { useIsNarrow } from "./narrow.ts";
 import { Button, Modal, sendOnEnter } from "./ui.tsx";
+
+// how tall the clay is
+const WIDE = { small: 28, large: 42 };
+const NARROW = { small: 32, large: 36 };
 
 type VerdictControlsProps = {
   target: Target;
@@ -17,6 +23,7 @@ type VerdictControlsProps = {
 export function VerdictControls(props: VerdictControlsProps) {
   const { target, name, draft, groups, readOnly, compact = false, onChange } = props;
   const [denying, setDenying] = useState(false);
+  const isNarrow = useIsNarrow();
   if (!canJudge(draft, groups, target)) return <VerdictTally target={target} draft={draft} groups={groups} />;
 
   const pickGroup = groups.find(
@@ -30,39 +37,61 @@ export function VerdictControls(props: VerdictControlsProps) {
 
   const save = (verdict: Verdict | null) => onChange((latest) => setVerdict(latest, groups, target, verdict));
   const isDenied = current?.decision === "denied";
-  const size = compact ? "size-8 px-0!" : "";
+  const deny = () => (isDenied ? save(null) : setDenying(true));
+  const unit = (isNarrow ? NARROW : WIDE)[compact ? "small" : "large"];
+  // there is only room for the words side by side on a phone
+  const tick = (sign: string, word: string) => (isNarrow ? word : `${sign} ${word}`);
 
   if (pickGroup && target.kind === "item") {
     const isPicked = current?.decision === "picked";
     return (
-      <Button
-        className={size}
+      <ClayButton
+        unit={unit}
+        {...(compact
+          ? { label: isPicked ? "✓" : " ", others: ["✓", " "] }
+          : {
+              label: isPicked ? tick("✓", "picked") : "pick this one",
+              others: [tick("✓", "picked"), "pick this one"],
+            })}
         title={compact ? "Pick" : undefined}
         tone={isPicked ? "approved" : "approve"}
         aria-pressed={isPicked}
         aria-label={`Pick ${name}`}
         onClick={() => save(isPicked ? null : { decision: "picked", message: "" })}
       >
-        {isPicked ? <CircleCheck size={15} /> : <Circle size={15} />}
-        {!compact && (isPicked ? "Picked" : "Pick this one")}
-      </Button>
+        {compact ? isPicked && <Check size={15} /> : isPicked ? "Picked" : "Pick this one"}
+      </ClayButton>
     );
   }
 
-  const approve = pickGroup ? null : <ApproveButton {...{ current, name, compact, size, save }} />;
+  const approve = pickGroup ? null : <ApproveButton {...{ current, name, compact, unit, tick, save }} />;
   return (
     <div className={`flex items-center ${compact ? "gap-1" : "gap-2"}`}>
       {approve}
-      <Button
-        className={size}
-        title={compact ? "Deny" : undefined}
-        tone={isDenied ? "denied" : "deny"}
-        aria-pressed={isDenied}
-        aria-label={pickGroup ? `None of ${pickGroup.title}` : `Deny ${name}`}
-        onClick={() => (isDenied ? save(null) : setDenying(true))}
-      >
-        <X size={15} /> {!compact && (pickGroup ? "None of these" : isDenied ? "Denied" : "Deny")}
-      </Button>
+      {pickGroup ? (
+        <Button
+          tone={isDenied ? "denied" : "deny"}
+          aria-pressed={isDenied}
+          aria-label={`None of ${pickGroup.title}`}
+          onClick={deny}
+        >
+          None of these
+        </Button>
+      ) : (
+        <ClayButton
+          unit={unit}
+          {...(compact
+            ? { label: "✗" }
+            : { label: tick("✗", isDenied ? "denied" : "deny"), others: [tick("✗", "denied")] })}
+          title={compact ? "Deny" : undefined}
+          tone={isDenied ? "denied" : "deny"}
+          aria-pressed={isDenied}
+          aria-label={`Deny ${name}`}
+          onClick={deny}
+        >
+          {compact ? <X size={15} /> : isDenied ? "Denied" : "Deny"}
+        </ClayButton>
+      )}
       {denying && (
         <DenyDialog
           title={pickGroup ? `None of ${pickGroup.title}` : `Deny ${name}`}
@@ -83,21 +112,28 @@ function ApproveButton(props: {
   current: Verdict | undefined;
   name: string;
   compact: boolean;
-  size: string;
+  unit: number;
+  tick: (sign: string, word: string) => string;
   save: (verdict: Verdict | null) => void;
 }) {
   const isApproved = props.current?.decision === "approved";
   return (
-    <Button
-      className={props.size}
+    <ClayButton
+      unit={props.unit}
+      {...(props.compact
+        ? { label: "✓" }
+        : {
+            label: props.tick("✓", isApproved ? "approved" : "approve"),
+            others: [props.tick("✓", "approved")],
+          })}
       title={props.compact ? "Approve" : undefined}
       tone={isApproved ? "approved" : "approve"}
       aria-pressed={isApproved}
       aria-label={`Approve ${props.name}`}
       onClick={() => props.save(isApproved ? null : { decision: "approved", message: "" })}
     >
-      <Check size={15} /> {!props.compact && (isApproved ? "Approved" : "Approve")}
-    </Button>
+      {props.compact ? <Check size={15} /> : isApproved ? "Approved" : "Approve"}
+    </ClayButton>
   );
 }
 
@@ -121,7 +157,7 @@ function DenyDialog(props: { title: string; onClose: () => void; onDeny: (messag
             value={message}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={(event) => sendOnEnter(event, () => event.currentTarget.form?.requestSubmit())}
-            className="mt-2 w-full resize-y rounded border border-line bg-raised p-2 text-text"
+            className="mt-2 w-full resize-y rounded-2xl border-2 border-line bg-panel px-3 py-2 text-text outline-none focus:border-accent"
           />
         </label>
         <div className="mt-4 flex justify-end gap-2">

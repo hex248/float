@@ -1,10 +1,11 @@
 import { Group, type Mesh } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { write } from "../src/clay/letters.ts";
-import { clayMesh } from "../src/clay/material.ts";
-import { roll } from "../src/clay/shapes.ts";
-import { Stage } from "../src/clay/stage.ts";
-import { CLAY, FLOAT, SHADOW } from "../src/palette.ts";
+import { clayDot, DOT_SIZE } from "../../src/clay/dot.ts";
+import { write } from "../../src/clay/letters.ts";
+import { clayMesh } from "../../src/clay/material.ts";
+import { FLOAT, SHADOW } from "../../src/clay/palette.ts";
+import { roll } from "../../src/clay/shapes.ts";
+import { Stage } from "../../src/clay/stage.ts";
 
 // the dot of the i hops off, bounces along every letter and somersaults back round to its own
 const WORD = "loading";
@@ -12,7 +13,6 @@ const HOME = 4;
 const REST = 5;
 const HOP = 4;
 const SOMERSAULT = 9;
-const SIZE = 0.27;
 const BASELINE = -0.5;
 // a kneaded copy for every few frames, as clay never keeps still between photos
 const COPIES = 3;
@@ -27,19 +27,6 @@ for (let i = 1; i <= WORD.length; i++) {
   frames += letter === 0 ? SOMERSAULT : HOP;
   landings.push({ frame: frames, letter });
 }
-
-const ball = (x: number, y: number, z: number, size: number, color: string, seed: number) =>
-  roll(
-    [
-      [x - 0.01, y],
-      [x + 0.01, y],
-    ],
-    size,
-    color,
-    seed,
-    z,
-    2,
-  );
 
 const strokes = write(WORD, 1, 0.5).letters;
 // carries on over where it began, as a gap at this size reads as a c
@@ -71,18 +58,7 @@ const letters = strokes.map((lines, i) => {
   );
   return { x, top: top - BASELINE + 0.17, copies };
 });
-const dots = Array.from({ length: COPIES }, (_, copy) =>
-  clayMesh(
-    mergeGeometries([
-      ball(0, 0, 0.27, SIZE, CLAY.orange, 80 + copy * 0.35),
-      ...[-0.115, 0.115].flatMap((x, i) => [
-        ball(x, 0.07, 0.52, 0.088, CLAY.white, 90 + i),
-        ball(x + 0.012, 0.06, 0.6, 0.042, "#1d1a22", 95 + i),
-      ]),
-    ]),
-    "dot",
-  ),
-);
+const dots = Array.from({ length: COPIES }, (_, copy) => clayDot(copy * 0.35));
 
 // how far down a letter is pushed: hard as it is landed on, then a wobble
 function squashOf(letter: number, frame: number): number {
@@ -106,7 +82,7 @@ function placeDot(mesh: Mesh, frame: number): void {
     // home again: settles, looks about, then crouches to jump
     const settled = Math.max(squashOf(HOME, frame) * 0.75, -0.1);
     stretch = frame === REST ? -0.32 : frame === REST - 1 ? -0.2 : -settled;
-    mesh.position.set(a, topOf(HOME, frame) + SIZE * 1.1 * (1 + stretch), 0);
+    mesh.position.set(a, topOf(HOME, frame) + DOT_SIZE * 1.1 * (1 + stretch), 0);
   } else {
     const isBack = to.letter === 0;
     const [start, end] = [topOf(from.letter, frame), topOf(to.letter, to.frame)];
@@ -116,7 +92,7 @@ function placeDot(mesh: Mesh, frame: number): void {
     const lean = Math.max(-1, Math.min(1, b - a)) * (0.5 - part);
     mesh.position.set(
       a + (b - a) * part,
-      start + (end - start) * part + arc * height + SIZE * 1.1 * (1 + stretch),
+      start + (end - start) * part + arc * height + DOT_SIZE * 1.1 * (1 + stretch),
       0,
     );
     mesh.rotation.z = isBack ? part * Math.PI * 2 : -lean * 0.7;
@@ -125,7 +101,11 @@ function placeDot(mesh: Mesh, frame: number): void {
     stretch = -0.24;
     const at = landings.find((one) => one.frame === frame) as Landing;
     mesh.rotation.z = 0;
-    mesh.position.set(letters[at.letter]?.x ?? 0, topOf(at.letter, frame) + SIZE * 1.1 * (1 + stretch), 0);
+    mesh.position.set(
+      letters[at.letter]?.x ?? 0,
+      topOf(at.letter, frame) + DOT_SIZE * 1.1 * (1 + stretch),
+      0,
+    );
   }
   mesh.scale.set(1 / Math.sqrt(1 + stretch), 1 + stretch, 1);
 }

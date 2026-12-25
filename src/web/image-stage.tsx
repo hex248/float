@@ -1,7 +1,8 @@
 import { Hand, MapPin, Spline, Square } from "lucide-react";
 import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { ImageAnchor, Point, Shape } from "../core/schema.ts";
-import { Pin } from "./pin.tsx";
+import { ClayFrame } from "./clay.tsx";
+import { PIN_HEIGHT, Pin } from "./pin.tsx";
 import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
 
 type Tool = "navigate" | "point" | "rect" | "lasso";
@@ -19,6 +20,10 @@ const TOOLS: ToolOption<Tool>[] = [
   { tool: "lasso", label: "Comment on a freeform area", shortcut: "l", icon: Spline },
 ];
 
+// keeps a fitted image out from under the tools and its size
+const MARGIN = 20;
+const CLEAR_TOP = 64;
+const CLEAR_BOTTOM = 36;
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 64;
 const MIN_DRAG = 4;
@@ -27,10 +32,9 @@ const MAX_LASSO_POINTS = 1000;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 function fitTransform(stage: Size, image: Size): Transform {
-  const margin = 32;
   const available = {
-    width: Math.max(stage.width - margin, 1),
-    height: Math.max(stage.height - margin, 1),
+    width: Math.max(stage.width - MARGIN * 2, 1),
+    height: Math.max(stage.height - CLEAR_TOP - CLEAR_BOTTOM, 1),
   };
   const ratio = Math.min(available.width / image.width, available.height / image.height);
   // small images such as pixel art grow by whole steps, so their pixels stay square
@@ -38,7 +42,7 @@ function fitTransform(stage: Size, image: Size): Transform {
   return {
     scale,
     x: (stage.width - image.width * scale) / 2,
-    y: (stage.height - image.height * scale) / 2,
+    y: CLEAR_TOP + (available.height - image.height * scale) / 2,
   };
 }
 
@@ -261,13 +265,10 @@ export function ImageStage(props: ImageStageProps) {
   ];
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <ClayFrame>
       <Toolbar
         caption={props.caption}
         tools={onMark && { options: TOOLS, current: tool, onChange: setTool }}
-        status={
-          image && transform && `${image.width} x ${image.height}, ${Math.round(transform.scale * 100)}%`
-        }
         onFit={() => onView(null)}
       >
         {props.actions}
@@ -326,13 +327,18 @@ export function ImageStage(props: ImageStageProps) {
                   label={mark.label}
                   isActive={mark.key === activeKey}
                   onSelect={() => onSelect(mark.key)}
-                  style={{ transform: `translate(${position.x}px, ${position.y - 24}px)` }}
+                  style={{ transform: `translate(${position.x}px, ${position.y - PIN_HEIGHT}px)` }}
                 />
               );
             })}
           </>
         )}
       </div>
-    </div>
+      {image && transform && (
+        <span className="pointer-events-none absolute bottom-3 left-3 z-20 rounded-full bg-panel/85 px-2.5 py-0.5 font-mono text-xs text-muted">
+          {`${image.width} x ${image.height}, ${Math.round(transform.scale * 100)}%`}
+        </span>
+      )}
+    </ClayFrame>
   );
 }

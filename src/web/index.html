@@ -3,12 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
     <title>float</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/png" href="../../site/public/favicon.png" />
+    <script>
+      // before anything is painted, so the dark theme never flashes white
+      try {
+        if (localStorage.getItem("float-theme") === "dark") document.documentElement.dataset.theme = "dark";
+      } catch {}
+    </script>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <div id="loading">
+      <picture>
+        <source srcset="./loading-still.webp" media="(prefers-reduced-motion: reduce)" />
+        <img src="./loading.webp" alt="Loading" width="560" height="299" />
+      </picture>
+    </div>
     <div id="root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>

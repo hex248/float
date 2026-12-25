@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Context, writeBox } from "./e2e-models.ts";
+import { type Context, uncover, writeBox } from "./e2e-models.ts";
 
 const shadeOf = (frame: number) => 40 + frame * 6;
 
@@ -46,6 +46,7 @@ export async function reviewTimeline({ dir, shots, page, run, shot }: Context): 
   assert.equal(submitted.code, 0, submitted.stderr);
   const id = /review: (\S+)/.exec(submitted.stdout)?.[1] ?? "";
   await page.goto(/url: (\S+)/.exec(submitted.stdout)?.[1] ?? "");
+  await uncover(page);
 
   const list = page.getByRole("navigation", { name: "Items" });
   const open = (title: string) => list.getByRole("button", { name: title, exact: true }).click();

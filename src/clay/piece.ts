@@ -1,6 +1,6 @@
 import type { Mesh } from "three";
-import { SHADOW } from "../palette.ts";
 import type { Hold } from "./material.ts";
+import { SHADOW } from "./palette.ts";
 import type { Stage } from "./stage.ts";
 
 // clay moves in held poses, like stop motion. everything else on the page stays smooth
@@ -23,6 +23,8 @@ export class Piece {
   private isHeld = false;
   private isHovered = false;
   private isResting = false;
+  // called when there is something to pose again
+  onWake = () => {};
 
   constructor(
     private readonly element: HTMLElement,
@@ -30,6 +32,7 @@ export class Piece {
     private readonly size: Size,
     private readonly stage: Stage,
     private readonly hold?: Hold,
+    private shadow: string = SHADOW,
   ) {
     this.canvas.setAttribute("aria-hidden", "true");
     element.append(this.canvas);
@@ -54,17 +57,28 @@ export class Piece {
     this.draw();
   }
 
-  swap(mesh: Mesh): void {
+  swap(mesh: Mesh, shadow = this.shadow): void {
     this.mesh = mesh;
-    this.isResting = false;
+    this.shadow = shadow;
+    this.wake();
   }
 
-  listen(): void {
-    this.element.addEventListener("pointerenter", () => this.move({ isHovered: true }));
-    this.element.addEventListener("pointerleave", () => this.move({ isHovered: false, isHeld: false }));
-    this.element.addEventListener("pointerup", () => this.move({ isHeld: false }));
-    this.element.addEventListener("pointercancel", () => this.move({ isHeld: false }));
-    this.element.addEventListener("pointerdown", (event) => {
+  get isStill(): boolean {
+    return this.isResting;
+  }
+
+  private wake(): void {
+    this.isResting = false;
+    this.onWake();
+  }
+
+  // a larger element can do the listening, such as the button this is part of
+  listen(target = this.element): void {
+    target.addEventListener("pointerenter", () => this.move({ isHovered: true }));
+    target.addEventListener("pointerleave", () => this.move({ isHovered: false, isHeld: false }));
+    target.addEventListener("pointerup", () => this.move({ isHeld: false }));
+    target.addEventListener("pointercancel", () => this.move({ isHeld: false }));
+    target.addEventListener("pointerdown", (event) => {
       const box = this.element.getBoundingClientRect();
       const [x, y] = [
         (event.clientX - box.left) / box.width - 0.5,
@@ -74,7 +88,7 @@ export class Piece {
       this.move({ isHeld: true });
     });
     // pressing a key squeezes the middle
-    this.element.addEventListener("keydown", (event) => {
+    target.addEventListener("keydown", (event) => {
       if (event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
       Object.assign(this.print, { x: 0, y: 0 });
       this.move({ isHeld: true });
@@ -85,7 +99,7 @@ export class Piece {
   private move(change: { isHeld?: boolean; isHovered?: boolean }): void {
     if (change.isHeld !== undefined) this.isHeld = change.isHeld;
     if (change.isHovered !== undefined) this.isHovered = change.isHovered;
-    this.isResting = false;
+    this.wake();
   }
 
   pose(dt: number): void {
@@ -114,6 +128,6 @@ export class Piece {
 
   draw(): void {
     const [width, height] = [this.size.width + MARGIN * 2, this.size.height + MARGIN * 2];
-    this.stage.draw(this.mesh, { width, height, tilt: TILT, shadow: SHADOW }, this.canvas);
+    this.stage.draw(this.mesh, { width, height, tilt: TILT, shadow: this.shadow }, this.canvas);
   }
 }

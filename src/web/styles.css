@@ -1,23 +1,73 @@
 @import "tailwindcss";
+@import "@fontsource/commit-mono/latin-400.css";
 
-/* neutral greys, so the interface does not tint how the work looks */
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+/* the stage is a neutral grey, so the interface does not tint how the work looks */
 @theme {
-  --color-stage: #262626;
-  --color-panel: #171717;
-  --color-raised: #232323;
-  --color-line: #353535;
-  --color-text: #ededed;
-  --color-muted: #a3a3a3;
+  --color-stage: #dedede;
+  --color-panel: #ffffff;
+  --color-raised: #f6f1ea;
+  --color-line: #ece5db;
+  --color-text: #1d1a22;
+  --color-muted: #6f665c;
   --color-mark: #ffd60a;
+  --color-accent: #1261e6;
+  --color-accent-soft: #e6eefc;
+  --color-approve: #0c7d3d;
+  --color-deny: #c8161f;
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "Commit Mono", ui-monospace, monospace;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(40 30 40 / 0.14);
+}
+
+:root {
+  color-scheme: light;
+  --checker-a: #d2d2d2;
+  --checker-b: #e6e6e6;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-stage: #2b2b2b;
+  --color-panel: #1a1a1a;
+  --color-raised: #262626;
+  --color-line: #323232;
+  --color-text: #f3efe9;
+  --color-muted: #a59f98;
+  --color-accent: #ffb800;
+  --color-accent-soft: #38321f;
   --color-approve: #4ade80;
   --color-deny: #ff6b5e;
-  --font-sans: "Inter", system-ui, sans-serif;
+  --shadow-card: 0 8px 24px rgb(0 0 0 / 0.4);
+  --checker-a: #3a3a3a;
+  --checker-b: #303030;
 }
 
 html,
 body,
 #root {
   height: 100%;
+}
+
+/* the shadows of clay near the edge reach past a phone screen */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* safari on phones zooms in on anything smaller when it is tapped */
+@media (pointer: coarse) {
+  textarea,
+  select,
+  input {
+    font-size: 16px;
+  }
 }
 
 body {
@@ -30,16 +80,121 @@ button:not(:disabled) {
   cursor: pointer;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-mark);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 
 dialog::backdrop {
-  background: rgb(0 0 0 / 0.6);
+  background: rgb(0 0 0 / 0.45);
+}
+
+@utility control {
+  height: --spacing(8);
+  border-radius: var(--radius-xl);
+  background: var(--color-raised);
+  padding-inline: --spacing(2);
+  font-weight: 500;
+}
+
+@utility card {
+  border-radius: var(--radius-2xl);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-card);
 }
 
 /* shows through transparent images */
 .checkerboard {
-  background: repeating-conic-gradient(#3a3a3a 0% 25%, #303030 0% 50%) 0 0 / 16px 16px;
+  background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 0 0 / 16px 16px;
+}
+
+/* clay is drawn on a canvas over the real element, which stays usable if it never arrives */
+.clay {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: var(--unit);
+  vertical-align: middle;
+  border-radius: 99px;
+  background: var(--clay);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: calc(var(--unit) * 0.38);
+  white-space: nowrap;
+}
+.clay canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.clay.ready {
+  background: none;
+}
+.clay.ready > .clay-plain {
+  opacity: 0;
+}
+.clay-logo {
+  color: var(--color-text);
+  font-size: 24px;
+}
+
+/* covers the page until it is ready. it goes by itself if the script never arrives */
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: var(--color-panel);
+  transition:
+    opacity 0.3s,
+    visibility 0.3s;
+  animation: give-up 0s 15s forwards;
+}
+#loading img {
+  width: min(22.5rem, 76vw);
+  height: auto;
+}
+#loading.done {
+  opacity: 0;
+  visibility: hidden;
+}
+@keyframes give-up {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* small clay keeps a finger-sized target */
+@media (pointer: coarse) {
+  .clay-button {
+    position: relative;
+  }
+  .clay-button::before {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
+  }
+}
+
+.loading-sign {
+  animation: appear 0.2s 0.35s backwards;
+}
+.celebration {
+  background: color-mix(in srgb, var(--color-panel) 82%, transparent);
+  animation:
+    appear 0.15s,
+    appear 0.3s 2.8s reverse forwards;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }

@@ -13,6 +13,9 @@ export type Context = {
   shot: (name: string) => Promise<void>;
 };
 
+// waits for the loading screen to go
+export const uncover = (page: Page) => page.locator("#loading").waitFor({ state: "detached" });
+
 // 2 units wide, standing on the ground, with its buffer and texture in separate files
 export async function writeBox(dir: string, name: string, slides = false): Promise<void> {
   const geometry = new BoxGeometry(2, 2, 2);
@@ -119,6 +122,7 @@ export async function reviewShaders({ dir, shots, page, run, shot }: Context): P
   assert.equal(submitted.code, 0, submitted.stderr);
   const id = /review: (\S+)/.exec(submitted.stdout)?.[1] ?? "";
   await page.goto(/url: (\S+)/.exec(submitted.stdout)?.[1] ?? "");
+  await uncover(page);
   const ready = page.locator('[data-testid=stage][data-status="ready"]');
   await ready.waitFor();
 
@@ -228,6 +232,7 @@ export async function reviewModels({ dir, shots, page, run, shot }: Context): Pr
   assert.equal(submitted.code, 0, submitted.stderr);
   const id = /review: (\S+)/.exec(submitted.stdout)?.[1] ?? "";
   await page.goto(/url: (\S+)/.exec(submitted.stdout)?.[1] ?? "");
+  await uncover(page);
 
   const stage = page.getByTestId("stage");
   const ready = page.locator('[data-testid=stage][data-status="ready"]');

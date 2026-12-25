@@ -30,35 +30,39 @@ type ToolbarProps<T extends string> = {
   caption?: string;
   // left out when the stage can only be looked at
   tools?: { options: ToolOption<T>[]; current: T; onChange: (tool: T) => void };
-  status?: ReactNode;
   onFit: () => void;
   children?: ReactNode;
 };
 
-export function Toolbar<T extends string>({ caption, tools, status, onFit, children }: ToolbarProps<T>) {
+export function Toolbar<T extends string>({ caption, tools, onFit, children }: ToolbarProps<T>) {
   return (
     <div
       role="toolbar"
       aria-label="Tools"
-      className="flex items-center gap-1 border-b border-line px-2 py-1 max-lg:flex-wrap"
+      className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2 *:pointer-events-auto *:flex *:items-center *:gap-1 *:p-1"
     >
-      {caption && <span className="shrink-0 px-2 font-medium">{caption}</span>}
-      {tools?.options.map(({ tool, label, shortcut, icon: Icon }) => (
-        <IconButton
-          key={tool}
-          label={`${label} (${shortcut.toUpperCase()})`}
-          aria-pressed={tools.current === tool}
-          className={tools.current === tool ? "bg-raised text-mark!" : ""}
-          onClick={() => tools.onChange(tool)}
-        >
-          <Icon size={17} />
+      {(caption || tools) && (
+        <div className="card">
+          {caption && <span className="shrink-0 px-2 leading-8 font-semibold">{caption}</span>}
+          {tools?.options.map(({ tool, label, shortcut, icon: Icon }) => (
+            <IconButton
+              key={tool}
+              label={`${label} (${shortcut.toUpperCase()})`}
+              aria-pressed={tools.current === tool}
+              className={tools.current === tool ? "bg-accent-soft text-accent!" : ""}
+              onClick={() => tools.onChange(tool)}
+            >
+              <Icon size={17} />
+            </IconButton>
+          ))}
+        </div>
+      )}
+      <div className="card ml-auto">
+        <IconButton label="Fit to view (0)" onClick={onFit}>
+          <Maximize size={16} />
         </IconButton>
-      ))}
-      <span className="ml-auto min-w-0 truncate text-muted tabular-nums">{status}</span>
-      <IconButton label="Fit to view (0)" onClick={onFit}>
-        <Maximize size={16} />
-      </IconButton>
-      {children}
+        {children}
+      </div>
     </div>
   );
 }

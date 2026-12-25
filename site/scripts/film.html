@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  @font-face {
+    font-family: "Commit Mono";
+    src: url("@fontsource/commit-mono/files/commit-mono-latin-400-normal.woff2") format("woff2");
+  }
+  body {
+    margin: 0;
+    height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #ffffff;
+  }
+  #terminal {
+    position: relative;
+    width: 1190px;
+    height: 646px;
+  }
+  #terminal pre {
+    position: absolute;
+    inset: 7px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 34px 40px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: #1d1a22;
+    color: #cfc8c0;
+    font: 19px / 1.55 "Commit Mono", monospace;
+    white-space: pre-wrap;
+  }
+  #terminal canvas {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+  }
+  b {
+    color: #ffffff;
+  }
+  i {
+    color: #ffb800;
+    font-style: normal;
+  }
+</style>
+<div id="terminal"><pre></pre></div>
+<script type="module" src="./film-page.ts"></script>

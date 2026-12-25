@@ -5,6 +5,8 @@ import { insideFrame } from "../core/timing.ts";
 import { isSame, type TuningKey } from "../core/tuning.ts";
 import { targetKey, verdictFor } from "../core/verdicts.ts";
 import { itemFileUrl, uploadAttachment } from "./api.ts";
+import { Celebration } from "./celebration.tsx";
+import { ClayButton, Logo } from "./clay.tsx";
 import { stopClock } from "./clock.ts";
 import {
   CommentComposer,
@@ -16,10 +18,12 @@ import {
   hasContent,
   type NumberedComment,
 } from "./comments.tsx";
+import { revealPage } from "./cover.ts";
 import { createLook, ItemStage, type Mark } from "./item-stage.tsx";
+import { useIsNarrow } from "./narrow.ts";
 import { SubmitDialog } from "./submit-dialog.tsx";
 import { isTyping } from "./toolbar.tsx";
-import { Button, IconButton } from "./ui.tsx";
+import { IconButton, ThemeToggle } from "./ui.tsx";
 import { useReview } from "./use-review.ts";
 import { createUuid } from "./uuid.ts";
 import { VerdictControls } from "./verdict-controls.tsx";
@@ -63,12 +67,17 @@ function orphanedSection(comments: NumberedComment[], round: Round): CommentSect
 
 export function ReviewPage({ id }: { id: string }) {
   const { view, error, updateDraft, report, submit } = useReview(id, itemUrl);
+  const hasPage = view !== null || error !== null;
+
+  useEffect(() => {
+    if (hasPage) revealPage();
+  }, [hasPage]);
 
   useEffect(() => {
     if (view) document.title = `${view.round.title} - float`;
   }, [view]);
 
-  if (!view) return <p className="p-6 text-muted">{error ?? "Loading..."}</p>;
+  if (!view) return error && <p className="p-6 text-deny">{error}</p>;
   return <Workspace key={view.round.number} {...{ view, error, updateDraft, report, submit }} />;
 }
 
@@ -94,6 +103,8 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
   );
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const isNarrow = useIsNarrow();
+  const [celebrating, setCelebrating] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [look, setLook] = useState(() => createLook(selected?.item.kind ?? "image"));
 
@@ -206,7 +217,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
   const renderRow = (listed: Item) => (
     <li
       key={listed.id}
-      className={`flex items-center gap-1 rounded pr-1.5 ${listed.id === item.id ? "bg-raised" : "hover:bg-raised/60"}`}
+      className={`flex items-center gap-1 rounded-2xl pr-2 ${listed.id === item.id ? "bg-raised" : "hover:bg-raised/60"}`}
     >
       <ItemButton
         view={view}
@@ -227,39 +238,55 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
 
   return (
     <div className="flex h-full flex-col max-lg:h-auto">
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-2">
-        <h1 className="min-w-0 truncate text-base font-semibold">{round.title}</h1>
-        <span className="text-muted">Round {round.number}</span>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 pt-3 pb-1 max-sm:px-4">
+        <Logo />
+        <h1 className="min-w-0 truncate max-sm:flex-1 max-sm:basis-0 text-lg font-bold tracking-tight">
+          {round.title}
+        </h1>
+        <span className="shrink-0 text-muted">Round {round.number}</span>
         {error && (
           <span role="alert" className="text-deny">
             {error}
           </span>
         )}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+        {/* on a phone, this row holds what is above and the next one the verdict and submit */}
+        <span className="order-2 basis-full sm:hidden" />
+        <div className="flex min-w-0 items-center gap-2 max-sm:order-3 max-sm:flex-1 sm:ml-auto">
           {groups.length > 1 && (
-            <div className="flex items-center gap-2">
+            <>
               <span className="text-muted">Everything</span>
-              <VerdictControls target={{ kind: "batch" }} name="everything" {...verdictProps} />
-            </div>
+              <VerdictControls compact target={{ kind: "batch" }} name="everything" {...verdictProps} />
+            </>
           )}
+        </div>
+        <span className="max-sm:order-1 max-sm:ml-auto">
+          <ThemeToggle />
+        </span>
+        <div className={`max-sm:order-4 ${readOnly ? "max-sm:basis-full" : ""}`}>
           {readOnly ? (
             <span role="status">Submitted. The next round will appear here.</span>
           ) : (
-            <Button tone="primary" onClick={() => setSubmitting(true)}>
+            <ClayButton
+              label={isNarrow ? "submit" : "submit review"}
+              tone="submit"
+              unit={isNarrow ? 38 : 42}
+              onClick={() => setSubmitting(true)}
+            >
               Submit review
-            </Button>
+            </ClayButton>
           )}
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)_21rem] max-lg:grid-cols-1">
-        <nav aria-label="Items" className="overflow-y-auto border-r border-line max-lg:max-h-60">
+      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_21rem] max-lg:grid-cols-1">
+        <nav aria-label="Items" className="overflow-y-auto px-2 max-lg:max-h-60">
           {groups.map((entry) => (
-            <section key={entry.id} className="border-b border-line p-2">
+            <section key={entry.id} className="px-1 pt-4 pb-2">
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2">
-                <h2 className="truncate font-medium">{entry.title}</h2>
+                <h2 className="truncate font-bold">{entry.title}</h2>
                 {entry.items.length > 1 && (
                   <VerdictControls
+                    compact
                     target={{ kind: "group", id: entry.id }}
                     name={`group ${entry.title}`}
                     {...verdictProps}
@@ -279,7 +306,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
         <main className="flex min-h-0 flex-col max-lg:h-[70vh]">
           <div className="flex min-h-0 flex-1 max-lg:flex-col">
             {comparing && previous && previousItem && (
-              <div className="flex min-h-0 min-w-0 flex-1 border-r border-line">
+              <div className="flex min-h-0 min-w-0 flex-1">
                 <ItemStage
                   key={item.id}
                   isPrevious
@@ -330,7 +357,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
                   <IconButton
                     label={`Compare with round ${previous.round.number} (C)`}
                     aria-pressed={comparing}
-                    className={comparing ? "bg-raised text-mark!" : ""}
+                    className={comparing ? "bg-accent-soft text-accent!" : ""}
                     onClick={() => setComparing(!comparing)}
                   >
                     <Columns2 size={17} />
@@ -339,8 +366,8 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
               }
             />
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2">
-            <span className="min-w-0 truncate font-medium">{item.title}</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 pt-1 pb-3 max-sm:px-4">
+            <span className="min-w-0 truncate font-bold">{item.title}</span>
             {messages.length > 0 && <span className="min-w-0 truncate text-muted">{messages[0]}</span>}
             <div className="ml-auto">
               <VerdictControls target={itemTarget} name={item.title} {...verdictProps} />
@@ -348,10 +375,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
           </div>
         </main>
 
-        <aside
-          aria-label="Comments"
-          className="flex min-h-0 flex-col border-l border-line max-lg:border-t max-lg:border-l-0"
-        >
+        <aside aria-label="Comments" className="flex min-h-0 flex-col">
           {!readOnly && (
             <CommentComposer
               reviewId={view.id}
@@ -365,7 +389,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
           )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             {sections.length + pastSections.length === 0 && (
-              <p className="p-3 text-muted">No comments here yet.</p>
+              <p className="px-5 py-4 text-muted">No comments here yet.</p>
             )}
             <CommentList
               reviewId={view.id}
@@ -377,7 +401,7 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
             />
             {previous && pastSections.length > 0 && (
               <section aria-label={`Comments from round ${previous.round.number}`}>
-                <h2 className="border-y border-line px-3 py-2 font-medium first:border-t-0">
+                <h2 className="mt-3 border-t border-line px-5 pt-4 font-bold first:mt-0 first:border-t-0">
                   From round {previous.round.number}
                 </h2>
                 <CommentList
@@ -406,9 +430,13 @@ function Workspace({ view, error, updateDraft, report, submit }: WorkspaceProps)
             selectItem(itemId);
             setSubmitting(false);
           }}
-          onSubmit={submit}
+          onSubmit={async () => {
+            await submit();
+            setCelebrating(true);
+          }}
         />
       )}
+      {celebrating && <Celebration onDone={() => setCelebrating(false)} />}
     </div>
   );
 }
@@ -423,7 +451,7 @@ function SettledItems(props: { items: Item[]; selectedId: string; renderRow: (it
         type="button"
         aria-expanded={isOpen}
         onClick={() => setOpened(!isOpen)}
-        className="flex w-full items-center gap-1.5 rounded p-1.5 text-left text-muted hover:text-text"
+        className="flex w-full items-center gap-1.5 rounded-xl p-1.5 text-left text-muted hover:text-text"
       >
         <ChevronRight size={15} className={isOpen ? "rotate-90" : ""} />
         {props.items.length} approved earlier
@@ -448,22 +476,22 @@ function ItemButton(props: { view: ReviewView; item: Item; selected: boolean; on
       type="button"
       aria-current={props.selected}
       onClick={props.onSelect}
-      className="flex min-w-0 flex-1 items-center gap-3 rounded p-1.5 text-left"
+      className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1.5 text-left"
     >
       {item.kind === "image" || item.kind === "gif" ? (
         <img
           src={itemUrl(view, item.id)}
           alt=""
           loading="lazy"
-          className="checkerboard size-11 shrink-0 rounded-sm object-contain"
+          className="checkerboard size-11 shrink-0 rounded-xl object-contain"
         />
       ) : (
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-sm bg-stage text-muted">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-stage text-muted">
           <KindIcon size={20} />
         </span>
       )}
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{item.title}</span>
+        <span className="block truncate font-semibold">{item.title}</span>
         <span className="flex gap-2 text-xs text-muted">
           {readOnly && decision === "approved" && <span className="text-approve">Approved</span>}
           {readOnly && decision === "picked" && <span className="text-approve">Picked</span>}

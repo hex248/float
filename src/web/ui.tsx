@@ -1,12 +1,12 @@
+import { Moon, Sun } from "lucide-react";
 import { type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import { setTheme, useTheme } from "./theme.ts";
 
 const tones = {
-  plain: "border-line bg-raised hover:border-muted",
-  primary: "border-text bg-text text-panel font-medium hover:bg-white",
-  approve: "border-line bg-raised hover:border-approve hover:text-approve",
-  approved: "border-approve bg-approve text-black font-medium",
-  deny: "border-line bg-raised hover:border-deny hover:text-deny",
-  denied: "border-deny bg-deny text-black font-medium",
+  plain: "bg-raised hover:text-accent",
+  primary: "bg-text text-panel hover:opacity-85",
+  deny: "bg-raised hover:text-deny",
+  denied: "bg-deny text-panel",
 };
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: keyof typeof tones };
@@ -15,7 +15,7 @@ export function Button({ tone = "plain", className = "", ...props }: ButtonProps
   return (
     <button
       type="button"
-      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded border px-3 whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-40 ${tones[tone]} ${className}`}
+      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-4 font-medium whitespace-nowrap transition disabled:pointer-events-none disabled:opacity-40 ${tones[tone]} ${className}`}
       {...props}
     />
   );
@@ -27,7 +27,7 @@ export function IconButton({ label, className = "", ...props }: ButtonProps & { 
       type="button"
       aria-label={label}
       title={label}
-      className={`inline-flex size-8 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-raised hover:text-text disabled:pointer-events-none disabled:opacity-40 ${className}`}
+      className={`inline-flex size-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-raised hover:text-text disabled:pointer-events-none disabled:opacity-40 ${className}`}
       {...props}
     />
   );
@@ -48,11 +48,21 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
         event.preventDefault();
         props.onClose();
       }}
-      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-lg border border-line bg-panel p-5 text-text"
+      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-3xl bg-panel p-6 text-text shadow-card"
     >
-      <h2 className="mb-3 text-lg font-semibold">{props.title}</h2>
+      <h2 className="mb-3 text-xl font-bold tracking-tight">{props.title}</h2>
       {props.children}
     </dialog>
+  );
+}
+
+export function ThemeToggle() {
+  const theme = useTheme();
+  const other = theme === "dark" ? "light" : "dark";
+  return (
+    <IconButton label={`Use the ${other} theme`} onClick={() => setTheme(other)}>
+      {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+    </IconButton>
   );
 }
 

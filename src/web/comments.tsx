@@ -5,6 +5,7 @@ import type { Anchor, Comment, Group, Item, Reply, Span, Target } from "../core/
 import { summariseSpan } from "../core/timing.ts";
 import { sameTarget } from "../core/verdicts.ts";
 import { fileUrl, uploadAttachment } from "./api.ts";
+import { PinFace } from "./pin.tsx";
 import { Button, IconButton, sendOnEnter } from "./ui.tsx";
 
 export type Composer = {
@@ -93,7 +94,7 @@ export function CommentComposer(
 
   return (
     <form
-      className="border-b border-line p-3"
+      className="border-b border-line px-4 pt-2 pb-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (canAdd) add();
@@ -106,7 +107,7 @@ export function CommentComposer(
     >
       {composer.anchor || composer.span ? (
         <div className="mb-2 flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-mark">
+          <span className="min-w-0 flex-1 font-semibold text-accent">
             On {composer.target.kind === "item" && composer.target.id}: {summarisePlace(composer)}
           </span>
           <IconButton
@@ -122,7 +123,7 @@ export function CommentComposer(
           {options.map(({ target, label }) => (
             <label
               key={target.kind}
-              className={`cursor-pointer rounded px-2 py-1 has-focus-visible:outline-2 has-focus-visible:outline-mark ${composer.target.kind === target.kind ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              className={`cursor-pointer rounded-full px-3 py-1 font-medium has-focus-visible:outline-2 has-focus-visible:outline-accent ${composer.target.kind === target.kind ? "bg-accent-soft text-accent" : "text-muted hover:text-text"}`}
             >
               <input
                 type="radio"
@@ -153,7 +154,7 @@ export function CommentComposer(
           attach(event.clipboardData.files);
         }}
         onKeyDown={(event) => sendOnEnter(event, () => event.currentTarget.form?.requestSubmit())}
-        className="block w-full resize-y rounded border border-line bg-raised p-2 placeholder:text-muted"
+        className="block w-full resize-y rounded-2xl border-2 border-line bg-panel px-3 py-2 outline-none placeholder:text-muted focus:border-accent"
       />
       <Attachments {...props} assets={composer.attachments}>
         {(asset) => (
@@ -173,7 +174,7 @@ export function CommentComposer(
       </Attachments>
       {error && <p className="mt-2 text-deny">{error}</p>}
       <div className="mt-2 flex items-center justify-between">
-        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded px-2 text-muted hover:bg-raised hover:text-text has-focus-visible:outline-2 has-focus-visible:outline-mark">
+        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-muted hover:bg-raised hover:text-text has-focus-visible:outline-2 has-focus-visible:outline-accent">
           <Paperclip size={15} /> {uploading > 0 ? "Attaching..." : "Attach images"}
           <input
             type="file"
@@ -204,7 +205,11 @@ function Attachments(props: Location & { assets: string[]; children?: (asset: st
         return (
           <li key={asset} className="relative">
             <a href={url} target="_blank" rel="noreferrer">
-              <img src={url} alt="Attachment" className="size-16 rounded border border-line object-cover" />
+              <img
+                src={url}
+                alt="Attachment"
+                className="size-16 rounded-xl border border-line object-cover"
+              />
             </a>
             {props.children?.(asset)}
           </li>
@@ -242,8 +247,8 @@ type CommentActions = {
 
 export function CommentList(props: Location & CommentActions & { sections: CommentSection[] }) {
   return props.sections.map((section) => (
-    <section key={section.title} className="p-3">
-      <h3 className="mb-1 truncate text-muted">{section.title}</h3>
+    <section key={section.title} className="px-3 pt-4">
+      <h3 className="mb-1 truncate px-2 font-bold">{section.title}</h3>
       <ul>
         {section.comments.map((numbered) => (
           <CommentEntry key={numbered.comment.key} {...props} {...numbered} />
@@ -255,7 +260,7 @@ export function CommentList(props: Location & CommentActions & { sections: Comme
 
 const REPLY_STATUS = {
   fixed: { label: "Fixed", className: "text-approve" },
-  partial: { label: "Partly fixed", className: "text-mark" },
+  partial: { label: "Partly fixed", className: "text-accent" },
   declined: { label: "Not changed", className: "text-deny" },
 };
 
@@ -287,18 +292,14 @@ function CommentEntry(props: Location & NumberedComment & CommentActions) {
   }
 
   return (
-    <li ref={entry} className={`group rounded p-2 ${isActive ? "bg-raised" : ""}`}>
+    <li ref={entry} className={`group rounded-2xl p-2 ${isActive ? "bg-raised" : ""}`}>
       <div className="flex items-center gap-2">
         <button
           type="button"
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
           onClick={() => props.onSelect(comment.key)}
         >
-          <span
-            className={`rounded-full px-1.5 text-xs font-semibold ${comment.anchor || comment.span ? "bg-mark text-black" : "border border-line text-muted"}`}
-          >
-            {label}
-          </span>
+          <PinFace label={label} unit={24} />
           <span className="truncate text-xs text-muted">{summarisePlace(comment)}</span>
         </button>
         {props.onEdit && editing === null && (
@@ -328,7 +329,7 @@ function CommentEntry(props: Location & NumberedComment & CommentActions) {
               if (event.key === "Escape") setEditing(null);
               sendOnEnter(event, save);
             }}
-            className="block w-full resize-y rounded border border-line bg-panel p-2"
+            className="block w-full resize-y rounded-2xl border-2 border-line bg-panel px-3 py-2 outline-none focus:border-accent"
           />
           <div className="mt-2 flex justify-end gap-2">
             <Button onClick={() => setEditing(null)}>Cancel</Button>

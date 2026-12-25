@@ -11,6 +11,7 @@ import {
 import { type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Span } from "../core/schema.ts";
 import { formatClock, frameAt, frameStart } from "../core/timing.ts";
+import { shortLabel } from "./pin.tsx";
 import { isTyping } from "./toolbar.tsx";
 import { type Transport, useFrames } from "./transport.ts";
 import { IconButton } from "./ui.tsx";
@@ -216,9 +217,9 @@ export function Timeline(props: TimelineProps) {
   return (
     <section
       aria-label="Timeline"
-      className={`flex flex-col gap-2 border-t border-line bg-panel px-3 py-2 ${isTall ? "min-h-0 flex-1" : ""}`}
+      className={`flex flex-col gap-2 px-4 py-2 ${isTall ? "min-h-0 flex-1 bg-panel py-4" : ""}`}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {props.lead}
         {hasTrack && (
           <>
@@ -231,7 +232,7 @@ export function Timeline(props: TimelineProps) {
             <IconButton label="Forward one frame (.)" onClick={() => transport.step(1)}>
               <SkipForward size={15} />
             </IconButton>
-            <span ref={readout} className="min-w-0 truncate px-1 text-muted tabular-nums" />
+            <span ref={readout} className="min-w-0 truncate px-1 font-mono text-[13px] text-muted" />
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {onSpan && (
                 <IconButton label="Comment on this moment (M)" onClick={markMoment}>
@@ -252,7 +253,7 @@ export function Timeline(props: TimelineProps) {
                   <IconButton
                     label="Loop"
                     aria-pressed={playback.loops}
-                    className={playback.loops ? "text-mark!" : ""}
+                    className={playback.loops ? "bg-accent-soft text-accent!" : ""}
                     onClick={() => {
                       const time = transport.now();
                       onPlayback((latest) => ({ ...latest, loops: !latest.loops }));
@@ -265,7 +266,7 @@ export function Timeline(props: TimelineProps) {
                     aria-label="Speed"
                     value={clock.speed}
                     onChange={(event) => transport.setSpeed(Number(event.target.value))}
-                    className="h-8 rounded border border-line bg-raised px-1"
+                    className="control"
                   >
                     {SPEEDS.map((speed) => (
                       <option key={speed} value={speed}>
@@ -284,7 +285,7 @@ export function Timeline(props: TimelineProps) {
           ref={track}
           data-testid={onSpan ? "track" : "track-read-only"}
           title={onSpan ? "Drag to comment on a range. Scroll to zoom." : undefined}
-          className={`relative touch-none overflow-hidden rounded bg-stage select-none ${onSpan ? "cursor-text" : "cursor-pointer"} ${isTall ? "min-h-24 flex-1" : "h-12"}`}
+          className={`relative touch-none overflow-hidden rounded-2xl bg-raised select-none ${onSpan ? "cursor-text" : "cursor-pointer"} ${isTall ? "min-h-24 flex-1" : "h-12"}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -310,19 +311,19 @@ export function Timeline(props: TimelineProps) {
               <button
                 type="button"
                 aria-label={`Comment ${label} on the timeline`}
-                className={`pointer-events-auto absolute bottom-0 left-0 rounded-tr bg-mark px-1 text-xs font-semibold text-black ${key === activeKey ? "z-10 ring-2 ring-white" : ""}`}
+                className={`pointer-events-auto absolute bottom-0 left-0 rounded-tr-lg bg-mark px-1 text-xs font-semibold text-black ${key === activeKey ? "z-10 ring-2 ring-text" : ""}`}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => {
                   props.onSelect(key);
                   transport.seek(span.start);
                 }}
               >
-                {label}
+                {shortLabel(label)}
               </button>
             </div>
           ))}
-          <div ref={playhead} className="pointer-events-none absolute inset-y-0 w-px bg-white">
-            <span className="absolute top-0 -left-1 size-2.25 rounded-b-full bg-white" />
+          <div ref={playhead} className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent">
+            <span className="absolute top-0 -left-[5px] size-3 rounded-full bg-accent" />
           </div>
         </div>
       )}

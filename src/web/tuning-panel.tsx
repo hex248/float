@@ -1,4 +1,5 @@
 import { RotateCcw } from "lucide-react";
+import { useState } from "react";
 import type { Item, Tuning } from "../core/schema.ts";
 import { asControl, isSame, type Slider, type TuningKey } from "../core/tuning.ts";
 import { IconButton } from "./ui.tsx";
@@ -16,6 +17,8 @@ type TuningPanelProps = {
 };
 
 export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
+  // on a phone it would cover most of the model
+  const [isOpen, setOpen] = useState(() => !matchMedia("(width < 40rem)").matches);
   const sections = item.shaders.flatMap(({ material, uniforms }) => {
     const controls = Object.entries(uniforms).flatMap(([uniform, definition]) => {
       const control = asControl(definition);
@@ -26,12 +29,13 @@ export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
   if (sections.length === 0) return null;
   return (
     <details
-      open
-      className="absolute top-3 right-3 max-h-[calc(100%-1.5rem)] w-60 cursor-default overflow-y-auto rounded bg-panel/85 px-3 py-2"
+      open={isOpen}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="card absolute top-16 right-3 max-h-[calc(100%-4.75rem)] open:w-60 cursor-default overflow-y-auto px-4 py-3"
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     >
-      <summary className="cursor-pointer font-medium">Adjust</summary>
+      <summary className="cursor-pointer font-bold">Adjust</summary>
       {sections.map(({ material, controls }) => (
         <section key={material} className="mt-2">
           {(sections.length > 1 || material !== "*") && (
@@ -44,7 +48,9 @@ export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
             return (
               <div key={key.uniform} className="flex min-h-8 flex-wrap items-center gap-x-2 pt-1">
                 <span className="min-w-0 flex-1 truncate">{key.uniform}</span>
-                <span className={`tabular-nums ${tuned ? "text-mark" : "text-muted"}`}>{display(value)}</span>
+                <span className={`tabular-nums ${tuned ? "text-accent" : "text-muted"}`}>
+                  {display(value)}
+                </span>
                 {tuned && onTune && (
                   <IconButton
                     label={`Reset ${key.uniform} to ${display(control.value)}`}
@@ -61,7 +67,7 @@ export function TuningPanel({ item, tuning, onTune }: TuningPanelProps) {
                     value={value}
                     disabled={!onTune}
                     onChange={(event) => onTune?.(key, event.target.value)}
-                    className="h-6 w-9 cursor-pointer rounded border border-line bg-raised p-0.5"
+                    className="h-6 w-9 cursor-pointer rounded-lg bg-raised p-0.5"
                   />
                 ) : (
                   "min" in control && (
@@ -104,7 +110,7 @@ function SliderInput({ label, slider, value, onChange }: SliderInputProps) {
         change(value + (direction * (max - min)) / STEPS);
       }}
       onChange={(event) => change(Number(event.target.value))}
-      className="w-full accent-mark"
+      className="w-full accent-accent"
     />
   );
 }

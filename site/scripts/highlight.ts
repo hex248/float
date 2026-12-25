@@ -1,106 +1,107 @@
-// cuts the highlight video from the demo recordings: bun site/scripts/highlight.ts <folder of recordings>
-import { rmSync } from "node:fs";
+// cuts the highlight video from a recording: bun site/scripts/highlight.ts <folder given to record.ts>
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { $ } from "bun";
+import { chromium } from "playwright-core";
+import { POSES } from "../../src/clay/piece.ts";
+import filmPage from "./film.html";
+import { CHROMIUM, type Cut, GPU, lengthOf, VOICES } from "./film.ts";
+import type { Film } from "./film-page.ts";
 
 const folder = process.argv[2];
-if (!folder) throw new Error("usage: bun site/scripts/highlight.ts <folder of recordings>");
+if (!folder) throw new Error("usage: bun site/scripts/highlight.ts <folder given to record.ts>");
+const cuts: Cut[] = await Bun.file(`${folder}/cuts.json`).json();
 
 const FPS = 30;
-const VOICES = `${import.meta.dir}/../voices`;
-// written to be as long as the video, so a cut that changes its length needs a new bpm there
 const MUSIC = `${import.meta.dir}/../music/grand_waltz.flac`;
 const OUT = `${import.meta.dir}/../public`;
+// the last note is still ringing after 24 bars
+const LENGTH = Math.round(((24 * 3 * 60) / 139.956803) * FPS);
+const CAPTION = { unit: 45, middle: 40 };
 
-type Cut = {
-  from: string;
-  start: number;
-  end: number;
-  speed: number;
-  caption?: string;
-  // a comment is read out while it is typed, so that part lasts as long as the voice does
-  typed?: { voice: string; start: number; end: number };
-};
-const [loop, models, shaders, media] = [
-  "1-full-loop.mp4",
-  "2-models-and-animation.mp4",
-  "3-shaders.mp4",
-  "4-video-and-sound.mp4",
-] as const;
-const CUTS: Cut[] = [
-  { from: loop, start: 0.4, end: 3.6, speed: 1.8 },
-  { from: loop, start: 9.05, end: 11.75, speed: 1.3, typed: { voice: "backflip", start: 9.63, end: 11.3 } },
-  {
-    ...{ from: loop, start: 12.75, end: 15.2, speed: 1.4, caption: "Click the spot you mean" },
-    typed: { voice: "pink", start: 13.72, end: 14.7 },
-  },
-  { from: models, start: 16.6, end: 19.75, speed: 1.6, typed: { voice: "shiny", start: 18.52, end: 19.15 } },
-  { from: models, start: 21.2, end: 22.9, speed: 1 },
-  { from: shaders, start: 8.4, end: 12.3, speed: 2, caption: "Tune shaders and colours" },
-  { from: media, start: 15.2, end: 19.15, speed: 1.6, typed: { voice: "clump", start: 17.38, end: 18.62 } },
-  { from: media, start: 30.1, end: 31.4, speed: 1.3 },
-  { from: media, start: 38.5, end: 40.6, speed: 1.3, typed: { voice: "harsh", start: 38.95, end: 40.05 } },
-  { from: loop, start: 39.6, end: 43, speed: 1.7 },
-  { from: loop, start: 57.3, end: 60, speed: 1.2 },
-  { from: loop, start: 67, end: 69.6, speed: 1.5 },
-];
+type Part = { start: number; end: number; seconds: number; voice?: string };
+const scenes = await Promise.all(
+  cuts.map(async ({ start, end, speed, caption, typed }) => {
+    const plain = (from: number, to: number): Part => ({
+      start: from,
+      end: to,
+      seconds: (to - from) / speed,
+    });
+    if (!typed) return { caption, parts: [plain(start, end)] };
+    const voice = `${VOICES}/${typed.voice}.wav`;
+    const spoken: Part = { start: typed.start, end: typed.end, seconds: await lengthOf(voice), voice };
+    return { caption, parts: [plain(start, typed.start), spoken, plain(typed.end, end)] };
+  }),
+);
+// everything but the voices is sped up by the same amount, so that it ends with the music
+const all = scenes.flatMap(({ parts }) => parts);
+const sum = (parts: Part[]) => parts.reduce((total, { seconds }) => total + seconds, 0);
+const spoken = sum(all.filter(({ voice }) => voice));
+const squeeze = (LENGTH / FPS - spoken) / (sum(all) - spoken);
 
-type Part = { from: string; start: number; end: number; frames: number; caption?: string };
-const parts: Part[] = [];
+const inputs: string[] = [];
+const filters: string[] = [];
 const voices: { file: string; frame: number }[] = [];
-for (const { from, start, end, speed, caption, typed } of CUTS) {
-  const add = (a: number, b: number, seconds: number) =>
-    parts.push({ from, start: a, end: b, frames: Math.max(Math.round(seconds * FPS), 1), caption });
-  if (!typed) {
-    add(start, end, (end - start) / speed);
-    continue;
+const captions: { text: string; from: number; to: number }[] = [];
+let elapsed = 0;
+let frame = 0;
+for (const { caption, parts } of scenes) {
+  const from = frame;
+  for (const { start, end, seconds, voice } of parts) {
+    if (voice) voices.push({ file: voice, frame });
+    elapsed += voice ? seconds : seconds * squeeze;
+    // rounded from the start of the video, so that no error builds up
+    const frames = Math.round(elapsed * FPS) - frame;
+    const i = inputs.length / 6;
+    inputs.push("-ss", `${start}`, "-to", `${end}`, "-i", `${folder}/take.mp4`);
+    const stretch = frames / FPS / (end - start);
+    const exact = `tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS`;
+    filters.push(
+      `[${i}:v]setpts=(PTS-STARTPTS)*${stretch.toFixed(5)},fps=${FPS},scale=1600:900:flags=lanczos,${exact},settb=AVTB[v${i}]`,
+    );
+    frame += frames;
   }
-  const file = `${VOICES}/${typed.voice}.wav`;
-  const length = Number(await $`ffprobe -v error -show_entries format=duration -of csv=p=0 ${file}`.text());
-  add(start, typed.start, (typed.start - start) / speed);
-  voices.push({ file, frame: parts.reduce((sum, part) => sum + part.frames, 0) });
-  add(typed.start, typed.end, length);
-  add(typed.end, end, (end - typed.end) / speed);
+  if (caption) captions.push({ text: caption, from, to: frame });
 }
+filters.push(`${all.map((_, i) => `[v${i}]`).join("")}concat=n=${all.length}:v=1:a=0[bare]`);
 
-const inputs = parts.flatMap(({ from, start, end }) => [
-  "-ss",
-  `${start}`,
-  "-to",
-  `${end}`,
-  "-i",
-  `${folder}/${from}`,
-]);
-const filters = parts.map(({ start, end, frames }, i) => {
-  const stretch = frames / FPS / (end - start);
-  const exact = `tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${frames},setpts=PTS-STARTPTS`;
-  return `[${i}:v]setpts=(PTS-STARTPTS)*${stretch.toFixed(5)},fps=${FPS},scale=1600:900:flags=lanczos,${exact},settb=AVTB[v${i}]`;
-});
-
-// some captions only made sense after the one before, so a wider one goes over them
-const scratch = (await $`mktemp -d`.text()).trim();
+const scratch = await mkdtemp(join(tmpdir(), "float-highlight-"));
+const server = Bun.serve({ port: 0, routes: { "/": filmPage } });
+const browser = await chromium.launch({ executablePath: CHROMIUM, args: GPU });
+const page = await browser.newPage();
+await page.goto(server.url.href);
+await page.waitForFunction(() => "film" in window);
 const labels: string[] = [];
-const streams: string[] = [];
-for (const [i, { caption }] of parts.entries()) {
-  streams.push(caption ? `[c${i}]` : `[v${i}]`);
-  if (!caption) continue;
-  const text = `${scratch}/${i}.png`;
-  const font = ["-font", "Inter-SemiBold", "-pointsize", "19.5"];
-  const width = Number(await $`magick ${font} label:${caption} -format %w info:`.text()) + 36;
-  const pill = `roundrectangle 0,0 ${width - 1},37 9,9`;
-  await $`magick -size ${width}x38 xc:none -fill ${"#ffd60a"} -draw ${pill} -fill ${"#111111"} ${font} -gravity center -annotate 0 ${caption} ${text}`;
-  filters.push(`[v${i}][${parts.length + labels.length / 2}:v]overlay=(W-w)/2:7[c${i}]`);
-  labels.push("-i", text);
+let picture = "bare";
+for (const [i, { text, from, to }] of captions.entries()) {
+  const { height, poses } = await page.evaluate(
+    ([label, unit]) => (window as unknown as { film: Film }).film.caption(label, unit),
+    [text, CAPTION.unit] as const,
+  );
+  await Promise.all(
+    poses.map((png, pose) => Bun.write(join(scratch, `${i}-${pose}.png`), Buffer.from(png, "base64"))),
+  );
+  labels.push("-framerate", `${POSES}`, "-i", join(scratch, `${i}-%d.png`));
+  const shown = `enable='between(n,${from},${to - 1})'`;
+  filters.push(`[${all.length + i}:v]setpts=PTS+${from / FPS}/TB[label${i}]`);
+  filters.push(
+    `[${picture}][label${i}]overlay=(W-w)/2:${CAPTION.middle}-${height / 2}:eof_action=repeat:${shown}[c${i}]`,
+  );
+  picture = `c${i}`;
 }
-filters.push(`${streams.join("")}concat=n=${parts.length}:v=1:a=0,format=yuv420p[v]`);
+await browser.close();
+await server.stop(true);
+filters.push(`[${picture}]format=yuv420p[v]`);
 
-const firstVoice = parts.length + labels.length / 2;
-voices.forEach(({ frame }, i) => {
-  const delay = Math.round((frame / FPS) * 1000);
+const firstVoice = all.length + captions.length;
+voices.forEach(({ frame: at }, i) => {
+  const delay = Math.round((at / FPS) * 1000);
   filters.push(
     `[${firstVoice + i}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${delay}:all=1[a${i}]`,
   );
 });
-const total = parts.reduce((sum, part) => sum + part.frames, 0) / FPS;
+const total = LENGTH / FPS;
 const mixed = voices.map((_, i) => `[a${i}]`).join("");
 filters.push(
   `${mixed}amix=inputs=${voices.length}:normalize=0,apad=whole_dur=${total},atrim=end=${total},asplit[voices][key]`,
@@ -112,10 +113,10 @@ filters.push(
 filters.push("[music][key]sidechaincompress=threshold=0.02:ratio=3:attack=40:release=350[bed]");
 filters.push("[voices][bed]amix=inputs=2:normalize=0,alimiter=limit=0.84:level=0[a]");
 
-const spoken = voices.flatMap(({ file }) => ["-i", file]);
-await $`ffmpeg -v error -y ${inputs} ${labels} ${spoken} -i ${MUSIC} -filter_complex ${filters.join(";")} -map [v] -map [a] -c:v libx264 -preset veryslow -crf 24 -c:a aac -b:a 128k -movflags +faststart ${OUT}/highlight.mp4`;
+const speech = voices.flatMap(({ file }) => ["-i", file]);
+await $`ffmpeg -v error -y ${inputs} ${labels} ${speech} -i ${MUSIC} -filter_complex ${filters.join(";")} -map [v] -map [a] -c:v libx264 -preset veryslow -crf 24 -c:a aac -b:a 128k -movflags +faststart ${OUT}/highlight.mp4`;
 await $`ffmpeg -v error -y -ss 6 -i ${OUT}/highlight.mp4 -frames:v 1 -q:v 4 ${OUT}/poster.jpg`;
-rmSync(scratch, { recursive: true });
+await rm(scratch, { recursive: true });
 console.log(
-  `${total.toFixed(1)}s, voices at ${voices.map(({ frame }) => (frame / FPS).toFixed(2)).join(", ")}`,
+  `${total.toFixed(1)}s, the rest sped up ${(1 / squeeze).toFixed(2)} times, voices at ${voices.map(({ frame: at }) => (at / FPS).toFixed(2)).join(", ")}`,
 );

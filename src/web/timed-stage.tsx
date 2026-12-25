@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import type { Item, Span, Timing } from "../core/schema.ts";
 import { frameAt, frameStart } from "../core/timing.ts";
+import { ClayFrame } from "./clay.tsx";
 import type { Playback } from "./clock.ts";
 import { GifCanvas } from "./gif-canvas.tsx";
 import { type ImageMark, ImageStage, type ImageStageProps, type Picture } from "./image-stage.tsx";
@@ -220,7 +221,7 @@ export function AudioStage(props: AudioStageProps) {
       data-status={failed ? "failed" : duration === null ? "loading" : "ready"}
     >
       {(props.caption || props.actions) && (
-        <div className="flex min-h-10 items-center border-b border-line px-2 py-1">
+        <div className="flex min-h-10 items-center px-4 py-1">
           <span className="px-2 font-medium">{props.caption}</span>
           <span className="ml-auto">{props.actions}</span>
         </div>
@@ -235,19 +236,21 @@ export function AudioStage(props: AudioStageProps) {
         onDurationChange={({ currentTarget }) => setDuration(readDuration(currentTarget))}
         onError={() => setFailed(true)}
       />
-      <Timeline
-        isTall
-        transport={transport}
-        marks={props.moments}
-        activeKey={props.activeKey}
-        onSelect={props.onSelect}
-        pending={pending?.span ?? null}
-        waveform={waveform}
-        sound={{ isHeard, onToggle: props.onHear }}
-        onSpan={
-          onPoint && ((span) => onPoint({ anchor: null, span: { ...span, clip: null }, capture: null }))
-        }
-      />
+      <ClayFrame>
+        <Timeline
+          isTall
+          transport={transport}
+          marks={props.moments}
+          activeKey={props.activeKey}
+          onSelect={props.onSelect}
+          pending={pending?.span ?? null}
+          waveform={waveform}
+          sound={{ isHeard, onToggle: props.onHear }}
+          onSpan={
+            onPoint && ((span) => onPoint({ anchor: null, span: { ...span, clip: null }, capture: null }))
+          }
+        />
+      </ClayFrame>
       {onPoint && (
         <p className="px-4 pb-3 text-muted">
           Drag across the sound to comment on a range, or press M for a moment.

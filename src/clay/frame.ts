@@ -1,10 +1,21 @@
 import type { Mesh } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { clayMesh } from "./material.ts";
+import { CLAY } from "./palette.ts";
 import { type Point, roll } from "./shapes.ts";
 
+export const FRAME: readonly string[] = [
+  CLAY.blue,
+  CLAY.yellow,
+  CLAY.red,
+  CLAY.green,
+  CLAY.pink,
+  CLAY.orange,
+  CLAY.violet,
+];
+
 // a rounded rectangle of clay rolls, one colour after another
-export function clayFrame(width: number, height: number, radius: number, colors: string[]): Mesh {
+export function clayFrame(width: number, height: number, radius: number, colors: readonly string[]): Mesh {
   const corner = Math.min(0.6, height / 6);
   const [x, y] = [width / 2 - corner, height / 2 - corner];
   const path: Point[] = [];

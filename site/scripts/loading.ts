@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { chromium } from "playwright-core";
-import { POSES } from "../src/clay/piece.ts";
+import { POSES } from "../../src/clay/piece.ts";
 import page from "./loading.html";
 
 const server = Bun.serve({ port: 0, routes: { "/": page } });
@@ -31,5 +31,10 @@ const flat =
   "split[a][b];[a]drawbox=c=white:t=fill:replace=1[w];[w][b]overlay=format=auto,scale=720:-2:flags=lanczos";
 await $`ffmpeg ${input} -filter_complex ${flat} -c:v libwebp_anim -quality 60 -compression_level 6 -loop 0 ${out}/loading.webp`;
 await $`ffmpeg ${input} -filter_complex ${`${flat},select=eq(n\\,3)`} -frames:v 1 -c:v libwebp -quality 80 ${out}/loading-still.webp`;
+// see-through, as the app can be light or dark
+const app = `${import.meta.dir}/../../src/web`;
+const clear = "premultiply=inplace=1,scale=560:-2:flags=lanczos,unpremultiply=inplace=1,format=yuva420p";
+await $`ffmpeg ${input} -vf ${clear} -c:v libwebp_anim -quality 60 -compression_level 6 -loop 0 ${app}/loading.webp`;
+await $`ffmpeg ${input} -vf ${`${clear},select=eq(n\\,3)`} -frames:v 1 -c:v libwebp -quality 80 ${app}/loading-still.webp`;
 await rm(dir, { recursive: true });
 console.log(`${frames} frames, ${(frames / POSES).toFixed(1)}s`);

@@ -49,6 +49,12 @@ A model comment records position, normal, mesh, material, triangle ids, UVs, cam
 screenshot. Positions are in the coordinates of the file. An area is stored as up to 256 samples spread over the
 surface, so it can be painted from several angles and does not depend on the mesh staying the same. On animated models the mark follows the surface, and the nearest bone and pose are included.
 
+## Look
+
+The interface matches the website: light by default with a dark theme, and clay for the main buttons, the comment
+pins and the frame round the work. The stage itself stays a neutral grey, so the interface does not change how the
+work's colours look. Without WebGL the same buttons are plain. The clay is shared with the website, in `src/clay`.
+
 ## Viewers
 
 - **Image:** PNG, JPG, WebP.

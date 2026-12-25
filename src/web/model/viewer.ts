@@ -208,6 +208,12 @@ export class ModelViewer {
     return this.item?.shaders.some(({ vertex }) => vertex) ?? false;
   }
 
+  // the colour of the page behind the model
+  setBackdrop(color: string): void {
+    this.lights.backdrop = color;
+    this.setLighting(this.lighting);
+  }
+
   setLighting(lighting: Lighting): void {
     this.lighting = lighting;
     if (!this.model) return;

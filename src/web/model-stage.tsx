@@ -3,13 +3,16 @@ import { type PointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, 
 import type { Camera, Lighting, ModelAnchor, Span, Tuning } from "../core/schema.ts";
 import { findCenter } from "../core/surface.ts";
 import type { TuningKey } from "../core/tuning.ts";
+import { ClayFrame } from "./clay.tsx";
 import { REST_POSE } from "./clock.ts";
+import { LoadingSign } from "./loading.tsx";
 import type { ClipInfo } from "./model/animation.ts";
 import { LIGHTING_LABELS } from "./model/lighting.ts";
 import type { FileUrl } from "./model/load.ts";
 import { ShaderError, usesTime } from "./model/shaders.ts";
 import { type ModelTool, ModelViewer, type Position } from "./model/viewer.ts";
-import { Pin } from "./pin.tsx";
+import { PIN_HEIGHT, Pin } from "./pin.tsx";
+import { useTheme } from "./theme.ts";
 import { isDuring, type Pointing, type TimedProps } from "./timed-stage.tsx";
 import { Timeline } from "./timeline.tsx";
 import { Toolbar, type ToolOption, useTool } from "./toolbar.tsx";
@@ -114,7 +117,7 @@ export function ModelStage(props: ModelStageProps) {
       const center = findCenter(anchor.samples);
       const place = center && viewer.current?.locate(anchor, center);
       if (!pin || !place) continue;
-      pin.style.transform = `translate(${place.x}px, ${place.y - 24}px)`;
+      pin.style.transform = `translate(${place.x}px, ${place.y - PIN_HEIGHT}px)`;
       if (place.isHidden !== null) pin.style.opacity = place.isHidden ? "0.35" : "1";
     }
   }
@@ -155,6 +158,11 @@ export function ModelStage(props: ModelStageProps) {
     };
   }, []);
 
+  const theme = useTheme();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the theme decides the colour of the stage
+  useEffect(() => {
+    if (container.current) viewer.current?.setBackdrop(getComputedStyle(container.current).backgroundColor);
+  }, [theme]);
   useEffect(() => viewer.current?.setLighting(lighting), [lighting]);
   useEffect(() => viewer.current?.setView(view), [view]);
   // always the latest, as what is playing depends on more than the clock
@@ -226,111 +234,127 @@ export function ModelStage(props: ModelStageProps) {
   const cursor = { navigate: "cursor-grab active:cursor-grabbing", brush: "cursor-none" };
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Toolbar
-        caption={props.caption}
-        tools={onPoint && { options: TOOLS, current: tool, onChange: setTool }}
-        onFit={() => onView(null)}
-      >
-        {usesTime(item) && !clip && isLeader && (
-          <IconButton label={isPlaying ? "Pause" : "Play"} onClick={transport.toggle}>
-            {isPlaying ? <Pause size={16} /> : <Play size={16} />}
-          </IconButton>
-        )}
-        {onLighting && (
-          <select
-            aria-label="Lighting"
-            value={lighting}
-            onChange={(event) => {
-              const chosen = item.lighting.find((option) => option === event.target.value);
-              if (chosen) onLighting(chosen);
-            }}
-            className="h-8 rounded border border-line bg-raised px-1.5"
-          >
-            {item.lighting.map((option) => (
-              <option key={option} value={option}>
-                {LIGHTING_LABELS[option]}
-              </option>
-            ))}
-          </select>
-        )}
-        {props.actions}
-      </Toolbar>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: a drawing surface, like a canvas */}
-      <div
-        ref={container}
-        data-testid={onPoint ? "stage" : "stage-read-only"}
-        data-status={status}
-        className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-stage select-none ${tool === "navigate" || tool === "brush" ? cursor[tool] : "cursor-crosshair"}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerLeave={() => setPointer(null)}
-        onPointerCancel={() => setTrail(null)}
-        onDoubleClick={(event) => tool === "navigate" && viewer.current?.orbitAround(toStage(event))}
-      >
-        {status !== "ready" && (
-          <p className={`absolute top-0 left-0 p-6 ${status === "failed" ? "text-deny" : "text-muted"}`}>
-            {status === "failed" ? `This model could not be displayed. ${problem}` : "Loading..."}
-            {props.isReported && (
-              <span className="mt-2 block text-text">
-                Your agent has been told. The fixed version will appear here.
-              </span>
+      <ClayFrame>
+        <Toolbar
+          caption={props.caption}
+          tools={onPoint && { options: TOOLS, current: tool, onChange: setTool }}
+          onFit={() => onView(null)}
+        >
+          {usesTime(item) && !clip && isLeader && (
+            <IconButton label={isPlaying ? "Pause" : "Play"} onClick={transport.toggle}>
+              {isPlaying ? <Pause size={16} /> : <Play size={16} />}
+            </IconButton>
+          )}
+          {onLighting && (
+            <select
+              aria-label="Lighting"
+              value={lighting}
+              onChange={(event) => {
+                const chosen = item.lighting.find((option) => option === event.target.value);
+                if (chosen) onLighting(chosen);
+              }}
+              className="control"
+            >
+              {item.lighting.map((option) => (
+                <option key={option} value={option}>
+                  {LIGHTING_LABELS[option]}
+                </option>
+              ))}
+            </select>
+          )}
+          {props.actions}
+        </Toolbar>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: a drawing surface, like a canvas */}
+        <div
+          ref={container}
+          data-testid={onPoint ? "stage" : "stage-read-only"}
+          data-status={status}
+          className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-stage select-none ${tool === "navigate" || tool === "brush" ? cursor[tool] : "cursor-crosshair"}`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerLeave={() => setPointer(null)}
+          onPointerCancel={() => setTrail(null)}
+          onDoubleClick={(event) => tool === "navigate" && viewer.current?.orbitAround(toStage(event))}
+        >
+          {status === "loading" && <LoadingSign className="absolute inset-0" />}
+          {status === "failed" && (
+            <p className="absolute inset-x-0 top-0 bg-stage p-6 pt-20 text-deny">
+              This model could not be displayed. {problem}
+              {props.isReported && (
+                <span className="mt-2 block text-text">
+                  Your agent has been told. The fixed version will appear here.
+                </span>
+              )}
+            </p>
+          )}
+          {item.warnings.length > 0 && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-panel/90 px-4 py-2 text-accent">
+              {item.warnings.join(" ")}
+            </p>
+          )}
+          <svg className="pointer-events-none absolute inset-0 size-full" aria-hidden="true">
+            {trail && tool !== "point" && tool !== "brush" && (
+              <path
+                d={drawnPath(tool, trail)}
+                stroke="black"
+                strokeOpacity={0.7}
+                fill="none"
+                strokeLinejoin="round"
+                strokeWidth={4}
+              />
             )}
-          </p>
-        )}
-        {item.warnings.length > 0 && (
-          <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-panel/80 px-4 py-2 text-mark">
-            {item.warnings.join(" ")}
-          </p>
-        )}
-        <svg className="pointer-events-none absolute inset-0 size-full" aria-hidden="true">
-          {trail && tool !== "point" && (
-            <path
-              d={drawnPath(tool, trail)}
-              className="stroke-mark"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={tool === "brush" ? brushSize : 2}
-              strokeOpacity={tool === "brush" ? 0.5 : 1}
-            />
+            {trail && tool !== "point" && (
+              <path
+                d={drawnPath(tool, trail)}
+                className="stroke-mark"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={tool === "brush" ? brushSize : 2}
+                strokeOpacity={tool === "brush" ? 0.5 : 1}
+              />
+            )}
+            {tool === "brush" && pointer && (
+              <g fill="none">
+                <circle cx={pointer.x} cy={pointer.y} r={brushSize / 2} stroke="black" strokeWidth={3} />
+                <circle cx={pointer.x} cy={pointer.y} r={brushSize / 2} className="stroke-mark" />
+              </g>
+            )}
+          </svg>
+          {tool === "brush" && (
+            <label
+              className="card absolute top-16 left-3 flex cursor-default items-center gap-2 px-3 py-1.5"
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              Brush size
+              <input
+                type="range"
+                min={6}
+                max={120}
+                value={brushSize}
+                onChange={(event) => setBrushSize(Number(event.target.value))}
+                className="w-24 accent-accent"
+              />
+            </label>
           )}
-          {tool === "brush" && pointer && (
-            <circle cx={pointer.x} cy={pointer.y} r={brushSize / 2} fill="none" className="stroke-mark" />
+          {props.showTuning && status === "ready" && (
+            <TuningPanel item={item} tuning={tuning} onTune={props.onTune} />
           )}
-        </svg>
-        {tool === "brush" && (
-          <label
-            className="absolute top-3 left-3 flex cursor-default items-center gap-2 rounded bg-panel/85 px-3 py-1.5"
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            Brush size
-            <input
-              type="range"
-              min={6}
-              max={120}
-              value={brushSize}
-              onChange={(event) => setBrushSize(Number(event.target.value))}
-              className="w-24 accent-mark"
+          {marks.map((mark) => (
+            <Pin
+              key={mark.key}
+              label={mark.label}
+              isActive={mark.key === activeKey}
+              onSelect={() => props.onSelect(mark.key)}
+              ref={(element) => {
+                if (element) pins.current.set(mark.key, element);
+                else pins.current.delete(mark.key);
+              }}
             />
-          </label>
-        )}
-        {props.showTuning && status === "ready" && (
-          <TuningPanel item={item} tuning={tuning} onTune={props.onTune} />
-        )}
-        {marks.map((mark) => (
-          <Pin
-            key={mark.key}
-            label={mark.label}
-            isActive={mark.key === activeKey}
-            onSelect={() => props.onSelect(mark.key)}
-            ref={(element) => {
-              if (element) pins.current.set(mark.key, element);
-              else pins.current.delete(mark.key);
-            }}
-          />
-        ))}
-      </div>
+          ))}
+        </div>
+      </ClayFrame>
       {clips.length > 0 && (
         <Timeline
           transport={transport}
@@ -352,7 +376,7 @@ export function ModelStage(props: ModelStageProps) {
                     clock: { ...latest.clock, at: 0, since: performance.now() },
                   }));
                 }}
-                className="h-8 max-w-48 min-w-16 rounded border border-line bg-raised px-1.5"
+                className="control max-w-48 min-w-16"
               >
                 {clips.map(({ name }) => (
                   <option key={name}>{name}</option>

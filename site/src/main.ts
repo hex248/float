@@ -1,10 +1,10 @@
 import type { Box3, Mesh } from "three";
-import { type ButtonLook, buttonWidth, clayButton, clayWord } from "./clay/button.ts";
-import { clayFrame } from "./clay/frame.ts";
-import { type Hold, letGo } from "./clay/material.ts";
-import { Piece, POSES } from "./clay/piece.ts";
-import { Stage } from "./clay/stage.ts";
-import { CLAY, FLOAT, SHADOW } from "./palette.ts";
+import { type ButtonLook, buttonWidth, clayButton, clayWord } from "../../src/clay/button.ts";
+import { clayFrame, FRAME } from "../../src/clay/frame.ts";
+import { type Hold, letGo } from "../../src/clay/material.ts";
+import { CLAY, FLOAT, SHADOW } from "../../src/clay/palette.ts";
+import { Piece, POSES } from "../../src/clay/piece.ts";
+import { Stage } from "../../src/clay/stage.ts";
 
 const isStill = matchMedia("(prefers-reduced-motion: reduce)");
 const find = <T extends Element>(selector: string) => document.querySelector<T>(selector) as T;
@@ -133,15 +133,7 @@ function shapeClay(): void {
     });
     frame.style.cssText = `width:${(width + margin) * unit}px;height:${(height + margin) * unit}px;left:${(-margin / 2) * unit}px;top:${(-margin / 2) * unit}px`;
     const radius = 0.2;
-    const rolls = clayFrame(width - radius * 2, height - radius * 2, radius, [
-      CLAY.blue,
-      CLAY.yellow,
-      CLAY.red,
-      CLAY.green,
-      CLAY.pink,
-      CLAY.orange,
-      CLAY.violet,
-    ]);
+    const rolls = clayFrame(width - radius * 2, height - radius * 2, radius, FRAME);
     stage.draw(rolls, { width: width + margin, height: height + margin, tilt: 0, shadow: SHADOW }, frame);
     rolls.geometry.dispose();
     film.classList.add("ready");

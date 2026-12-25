@@ -14,6 +14,8 @@ import {
   WebGLRenderer,
 } from "three";
 
+const SUN_DISTANCE = Math.hypot(-5, 7, 5.5);
+
 export type View = { width: number; height: number; tilt: number; shadow: string };
 
 // one renderer draws every piece of clay on the page, and each is copied to its own canvas
@@ -61,13 +63,15 @@ export class Stage {
     this.camera.position.set(0, 0, 30);
     this.camera.updateProjectionMatrix();
     const reach = Math.hypot(width, height) / 2;
+    // far enough back that the corners of something wide are still in front of it
+    this.sun.position.setLength(Math.max(SUN_DISTANCE, reach * 1.6));
     Object.assign(this.sun.shadow.camera, {
       left: -reach,
       right: reach,
       top: reach,
       bottom: -reach,
       near: 0.1,
-      far: 40,
+      far: Math.max(40, reach * 4),
     });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.floor.material.color = new Color(shadow);

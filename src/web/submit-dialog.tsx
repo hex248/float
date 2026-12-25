@@ -58,7 +58,7 @@ export function SubmitDialog({ view, hasUnaddedComment, onClose, onGoTo, onSubmi
       <OpenPoints title="Denied without a reason" points={unexplained} onGoTo={onGoTo} />
       {hasOpenPoints && <p className="mt-3 text-muted">You cannot reopen this round after submitting.</p>}
       {hasUnaddedComment && (
-        <p className="mt-3 text-mark">You have a comment you have not added. It will not be sent.</p>
+        <p className="mt-3 text-accent">You have a comment you have not added. It will not be sent.</p>
       )}
       {error && <p className="mt-3 text-deny">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
@@ -77,13 +77,13 @@ function OpenPoints(props: { title: string; points: OpenPoint[]; onGoTo: (itemId
   if (props.points.length === 0) return null;
   return (
     <section className="mt-4">
-      <h3 className="text-mark">{props.title}</h3>
+      <h3 className="text-accent">{props.title}</h3>
       <ul className="mt-1 max-h-40 overflow-y-auto">
         {props.points.map(({ itemId, title }) => (
           <li key={title + itemId}>
             <button
               type="button"
-              className="w-full truncate rounded px-2 py-1 text-left underline underline-offset-2 hover:bg-raised"
+              className="w-full truncate rounded-xl px-2 py-1 text-left underline underline-offset-2 hover:bg-raised"
               onClick={() => props.onGoTo(itemId)}
             >
               {title}

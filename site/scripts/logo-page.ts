@@ -1,6 +1,6 @@
-import { clayWord } from "../src/clay/button.ts";
-import { Stage } from "../src/clay/stage.ts";
-import { FLOAT, SHADOW } from "../src/palette.ts";
+import { clayWord } from "../../src/clay/button.ts";
+import { FLOAT, SHADOW } from "../../src/clay/palette.ts";
+import { Stage } from "../../src/clay/stage.ts";
 
 const stage = new Stage();
 function draw(text: string, width: number, height: number, scale: number, offset = 0): string {
