@@ -1,5 +1,7 @@
 <h1><img src="site/public/logo.png" alt="float" width="320" /></h1>
 
+https://github.com/user-attachments/assets/977d092d-bd35-4eeb-934b-da46050685eb
+
 Iterate on visuals and audio with an agent. The agent submits images, 3D models, video or audio, you mark them up and
 comment in your browser, and the agent gets back what you said and exactly where you pointed.
 
