@@ -30,6 +30,34 @@ body {
   padding: 32px 40px 96px;
 }
 
+/* covers the page until the clay is shaped. it goes by itself if the script never arrives */
+.loading {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  transition:
+    opacity 0.3s,
+    visibility 0.3s;
+  animation: give-up 0s 10s forwards;
+}
+.loading img {
+  display: block;
+  width: min(360px, 76vw);
+  height: auto;
+}
+.loading.done {
+  opacity: 0;
+  visibility: hidden;
+}
+@keyframes give-up {
+  to {
+    visibility: hidden;
+  }
+}
+
 header {
   display: flex;
   justify-content: space-between;

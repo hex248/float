@@ -12,8 +12,13 @@ const find = <T extends Element>(selector: string) => document.querySelector<T>(
 // plays by itself with no controls, so anyone who asked for less motion gets a still instead
 const video = find<HTMLVideoElement>("video");
 const playVideo = () => (isStill.matches ? video.pause() : void video.play().catch(() => {}));
-playVideo();
 isStill.addEventListener("change", playVideo);
+
+// the film starts once it can be seen
+const reveal = () => {
+  find(".loading").classList.add("done");
+  playVideo();
+};
 
 const labels = new Map<Element, (label: string) => void>();
 const sound = find<HTMLButtonElement>('[data-clay="sound on"]');
@@ -158,7 +163,10 @@ function shapeClay(): void {
     const next = waitingPieces.shift();
     if (next) {
       add(next);
-      if (waitingPieces.length === 0) drawFrame();
+      if (waitingPieces.length === 0) {
+        drawFrame();
+        reveal();
+      }
     }
     const pose = Math.floor((now / 1000) * POSES);
     if (pose === last) return;
@@ -173,4 +181,5 @@ try {
   shapeClay();
 } catch (error) {
   console.error(error);
+  reveal();
 }
