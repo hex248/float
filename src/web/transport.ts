@@ -103,7 +103,7 @@ export function useTransport(options: TransportOptions) {
   );
 
   return {
-    ...{ playback, onPlayback, duration, timing, isLeader },
+    ...{ playback, onPlayback, duration, timing, isLeader, bounds },
     ...{ now, scheduled, play, pause, seek, seekPaused, step, setSpeed, follow },
     toggle: clock.isPlaying ? pause : play,
   };
@@ -154,7 +154,12 @@ export function useMediaSync(media: RefObject<HTMLMediaElement | null>, transpor
     const target = latest.current.scheduled();
     if (target >= duration) return;
     const drift = element.currentTime - target;
-    if (Math.abs(drift) > MAX_DRIFT) {
+    // the end of a short range is too close to its start to count as drift
+    const { start, end } = latest.current.bounds;
+    if (isLeader && playback.loops && end < duration && element.currentTime >= end) {
+      element.currentTime = start;
+      latest.current.follow(start);
+    } else if (Math.abs(drift) > MAX_DRIFT) {
       element.currentTime = target;
       if (element.paused) element.play().catch(() => {});
     } else if (!isLeader) element.playbackRate = clock.speed * (1 - drift);

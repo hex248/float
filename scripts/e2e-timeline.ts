@@ -90,6 +90,32 @@ export async function reviewTimeline({ dir, shots, page, run, shot }: Context): 
   assert(position >= 0.95 && position <= 2.1, `the range did not loop: ${position}`);
   await page.getByRole("button", { name: /^Pause/ }).click();
   await addComment("Harsh here");
+  // even a very short range repeats from its start and never plays past its end
+  await drag(0.5, 0.55);
+  await play.click();
+  const { most: furthest, restarts } = await page
+    .locator("audio")
+    .evaluate(async (audio: HTMLAudioElement) => {
+      let most = 0;
+      let previous = 0;
+      const restarts: number[] = [];
+      const until = performance.now() + 1200;
+      while (performance.now() < until) {
+        const time = audio.currentTime;
+        if (time < previous) restarts.push(time);
+        previous = time;
+        most = Math.max(most, time);
+        await new Promise(requestAnimationFrame);
+      }
+      return { most, restarts };
+    });
+  assert(furthest > 1.55 && furthest < 1.72, `a short range played until ${furthest}`);
+  assert(restarts.length > 2, `a short range repeated ${restarts.length} times`);
+  assert(Math.max(...restarts) < 1.55, `a short range repeated from ${restarts}`);
+  await pause.click();
+  await page.getByRole("button", { name: "Remove the mark" }).click();
+  // a click on the playhead leaves it where it is, so it is moved away first
+  await page.mouse.click(...(await along(0.9)));
   await page.mouse.click(...(await along(0.5)));
   await page.getByText("0:01.50 / 0:03.00").waitFor();
   await page.getByRole("button", { name: "Comment on this moment (M)" }).click();
