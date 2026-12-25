@@ -17,13 +17,20 @@ isStill.addEventListener("change", playVideo);
 
 const labels = new Map<Element, (label: string) => void>();
 const sound = find<HTMLButtonElement>('[data-clay="sound on"]');
+let hasSound = false;
 sound.addEventListener("click", () => {
-  video.muted = !video.muted;
+  hasSound = !hasSound;
+  video.muted = !hasSound;
   // asking for sound is asking for the video, even with less motion
-  if (!video.muted) video.play().catch(() => {});
-  const label = video.muted ? "sound on" : "sound off";
+  if (hasSound) video.play().catch(() => {});
+  const label = hasSound ? "sound off" : "sound on";
   (sound.firstChild as Text).data = label;
   labels.get(sound)?.(label);
+});
+
+// quiet in a hidden tab, and back to what was chosen on return
+document.addEventListener("visibilitychange", () => {
+  video.muted = document.hidden || !hasSound;
 });
 
 const copied = new Map<Element, () => void>();
@@ -94,7 +101,7 @@ function shapeClay(): void {
     };
     labels.set(element, relabel);
     // it may have been clicked before it was shaped
-    if (element === sound && !video.muted) relabel("sound off");
+    if (element === sound && hasSound) relabel("sound off");
     let timer = 0;
     copied.set(element, () => {
       relabel("copied");

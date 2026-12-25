@@ -8,7 +8,7 @@ if (!folder) throw new Error("usage: bun site/scripts/highlight.ts <folder of re
 const FPS = 30;
 const VOICES = `${import.meta.dir}/../voices`;
 // written to be as long as the video, so a cut that changes its length needs a new bpm there
-const MUSIC = `${import.meta.dir}/../music/mud_waddle.flac`;
+const MUSIC = `${import.meta.dir}/../music/grand_waltz.flac`;
 const OUT = `${import.meta.dir}/../public`;
 
 type Cut = {

@@ -1,0 +1,146 @@
+/// Grand Waltz. A ballroom in G major, 24 bars of 3/4, as long as the highlight video.
+///
+/// The strings sweep into the tune in bar 10, between the voices, and again with everybody from bar 20.
+namespace grand_waltz
+
+priv const TIME: earworm.Time = earworm.Time { bpm: 139.956803, meter: 3.0, bars: 24 }
+priv const END: u64 = 25
+
+priv const HARMONY: str = """
+    G | G | Em | Em | C | Am7 | D7 | D7 | D7 | G | B7 | Em |
+    C | Cm6 | G/D | Eb | Cm | Am7 | D7 | G | B7 | C | Cm6 | D7
+    """
+
+priv const TUNE: str = """
+    D5:1 G5:2 | B5:3 | -:3 | -:2 G5:.5 A5:.5 | C6:1 G5:1 E5:1 | -:3 | F#5:1 A5:1 C6:1 | D6:2 -:1 |
+    A4:1 C5:.5 D5:.5 F#5:.5 A5:.5 | B5:2 D5:1 | A5:2 D#5:1 | G5:1.5 F#5:.5 E5:1 |
+    E5:2 G5:1 | Eb5:3 | D5:3 | -:1 Bb4:1 Eb5:1 | G5:2 -:1 | E5:1 G5:1 A5:1 | F#5:.5 G5:.5 A5:.5 B5:.5 C6:.5 C#6:.5 |
+    D6:2 B5:1 | A5:2 F#5:1 | G5:1 C6:2 | A5:1 C6:1 Eb5:1 | D5:1 F#5:1 A5:1
+    """
+
+pub fn piece() -> earworm.Piece fails { earworm.BadScore } {
+    let chords = earworm.harmony(HARMONY, TIME)?
+    let tune = earworm.melody(TUNE, TIME)?
+    let piece = earworm.Piece.new("grand_waltz", TIME, lufs: -18.0)
+    piece.in_key(earworm.key("G major")?)
+    piece.over(chords)
+    piece.tune("tune", tune)
+    piece.add(singing(tune))
+    piece.add(winds(tune))
+    piece.add(beds(chords, -24.5))
+    piece.add(waltz(chords))
+    piece.add(brass(chords, tune))
+    piece.add(harp(chords))
+    piece.add(drums()?)
+    piece.add(shine())
+    piece
+}
+
+priv fn singing(tune: Vec<earworm.Note>) -> earworm.Part {
+    let part = earworm.Part.new("singing", TIME, reverb: 0.42, lufs: -19.5, seed: 43)
+    for (from, to) in [(1u64, 3u64), (9, 16), (19, END)] {
+        let notes = earworm.between(tune, TIME, from, to)
+        part.sing(.Violins, notes, pan: -0.3, early: 0.12, skip: 0.1)
+        part.sing(.Violas, notes, pan: 0.0, gain: 0.7, up: -12, early: 0.12, skip: 0.1)
+        part.sing(.Cellos, notes, pan: 0.3, gain: 0.6, up: -12, early: 0.08, skip: 0.1)
+    }
+    part
+}
+
+priv fn winds(tune: Vec<earworm.Note>) -> earworm.Part {
+    let part = earworm.Part.new("winds", TIME, reverb: 0.42, lufs: -23.0, seed: 42)
+    part.sing(.Flute, earworm.between(tune, TIME, 3, 9), pan: -0.15)
+    part.sing(.Oboe, earworm.between(tune, TIME, 16, 19), pan: 0.15)
+    part.sing(.Flute, earworm.between(tune, TIME, 9, 13), pan: -0.15, gain: 0.5)
+    part.sing(.Flute, earworm.between(tune, TIME, 19, END), pan: -0.15, gain: 0.8)
+    part.sing(.Clarinet, earworm.between(tune, TIME, 19, END), pan: 0.1, gain: 0.6, up: -12, early: 0.08)
+    part
+}
+priv fn once(beat: f64, beats: f64) -> earworm.Note { earworm.Note { beat, beats, midi: 60 } }
+
+/// A swell that peaks on the first beat of a bar.
+priv fn swell_to(mut part: earworm.Part, bar: u64, force: f64) {
+    part.play(.CymbalSwell, once(TIME.bar(bar) - TIME.beats(3.6), TIME.beats(3.6)), force, pan: 0.2, release: 0.6)
+    part.play(.Crash, once(TIME.bar(bar), 6.0), force, gain: 0.7, pan: -0.15, release: 1.2)
+}
+
+/// Bowed strings under everything, one voice each.
+priv fn beds(chords: Vec<earworm.Chord>, lufs: f64) -> earworm.Part {
+    let part = earworm.Part.new("beds", TIME, reverb: 0.42, lufs: lufs, seed: 41)
+    for c in chords {
+        let low = if c.bass >= 48 { c.bass - 12 } else { c.bass }
+        part.play(.Cellos, c.note(low), 0.8, pan: 0.25, attack: 0.25, release: 0.45, early: 0.08)
+        part.play(.DoubleBass, c.note(if low >= 40 { low - 12 } else { low }), 0.8, attack: 0.2, release: 0.4)
+        part.play(.Violas, c.note(c.voices[1]), 0.65, pan: 0.15, attack: 0.25, release: 0.45, early: 0.12)
+        part.play(.Violas, c.note(c.voices[2]), 0.65, pan: 0.05, attack: 0.25, release: 0.45, early: 0.12)
+        part.play(.Violins, c.note(c.voices[3]), 0.6, pan: -0.25, attack: 0.25, release: 0.45, early: 0.12)
+    }
+    part
+}
+
+/// Low on one, light on two and three.
+priv fn waltz(chords: Vec<earworm.Chord>) -> earworm.Part {
+    let part = earworm.Part.new("waltz", TIME, reverb: 0.3, lufs: -23.0, loose: 0.006, seed: 44)
+    for c in chords {
+        let low = if c.bass >= 48 { c.bass - 12 } else { c.bass }
+        part.play(.DoubleBassShort, earworm.Note { beat: c.beat, beats: 0.6, midi: low }, 0.9, release: 0.2)
+        part.play(.Pizzicato, earworm.Note { beat: c.beat, beats: 0.8, midi: low }, 0.9, pan: 0.2, release: 0.25)
+        for step in [1.0f64, 2.0] {
+            for i in 1..4u64 {
+                let note = earworm.Note { beat: c.beat + step, beats: 0.3, midi: c.voices[i] }
+                part.play(.ViolasShort, note, 0.55, pan: 0.1, release: 0.1)
+                part.play(.HornShort, note, 0.4, gain: 0.4, pan: -0.3, release: 0.1)
+            }
+        }
+    }
+    part
+}
+
+priv fn brass(chords: Vec<earworm.Chord>, tune: Vec<earworm.Note>) -> earworm.Part {
+    let part = earworm.Part.new("brass", TIME, reverb: 0.42, drive: 0.2, lufs: -23.0, seed: 45)
+    part.sing(.Horn, earworm.between(tune, TIME, 10, 14), pan: -0.25, gain: 0.8, up: -12, early: 0.06)
+    part.sing(.Trumpet, earworm.between(tune, TIME, 20, END), pan: 0.15, up: -12)
+    for c in chords {
+        if c.beat < TIME.bar(20) { continue }
+        part.play(.Trombone, c.note(c.voices[0]), 0.8, pan: 0.3, attack: 0.05, release: 0.3)
+        part.play(.Horn, c.note(c.voices[2]), 0.7, pan: -0.3, attack: 0.05, release: 0.3)
+        part.play(.Tuba, c.note(if c.bass >= 46 { c.bass - 12 } else { c.bass }), 0.8, release: 0.3)
+    }
+    part
+}
+
+priv fn harp(chords: Vec<earworm.Chord>) -> earworm.Part {
+    let part = earworm.Part.new("harp", TIME, reverb: 0.45, lufs: -26.0, seed: 49)
+    for c in chords {
+        for i in 0..6u64 {
+            let midi = if i < 4 { c.voices[i] } else { c.voices[i - 4] + 12 }
+            part.play(.Harp, earworm.Note { beat: c.beat + i.to_f64() * 0.5, beats: 1.2, midi }, 0.6, pan: 0.35, release: 0.4)
+        }
+    }
+    part
+}
+
+priv fn drums() -> earworm.Part fails { earworm.BadScore } {
+    let part = earworm.Part.new("drums", TIME, reverb: 0.38, drive: 0.2, lufs: -24.0, loose: 0.006, seed: 46)
+    part.drum(.Timpani, 43, earworm.rhythm("X..... | x.....", TIME, 1, 3)?)
+    part.drum(.Timpani, 43, earworm.rhythm("X..... | x...x.", TIME, 10, 14)?)
+    part.drum(.Timpani, 43, earworm.rhythm("X...x. | X...x. | X...x. | X..... | x.x.xx", TIME, 20, END)?)
+    part.drum(.BassDrum, 60, earworm.rhythm("X.....", TIME, 20, END)?, gain: 0.8)
+    part.play(.TimpaniRoll, earworm.Note { beat: TIME.bar(18), beats: 6.0, midi: 50 }, 0.8, attack: 1.8, release: 0.2)
+    part.play(.TimpaniRoll, earworm.Note { beat: TIME.bar(8), beats: 6.0, midi: 50 }, 0.6, attack: 1.8, release: 0.2)
+    part
+}
+
+priv fn shine() -> earworm.Part {
+    let part = earworm.Part.new("shine", TIME, reverb: 0.5, lufs: -28.0, seed: 47)
+    swell_to(mut part, 10, 0.7)
+    swell_to(mut part, 20, 1.0)
+    for bar in [5u64, 7, 12, 16, 22] {
+        part.play(.Triangle, once(TIME.bar(bar), 2.0), 0.6, gain: 0.7, pan: 0.3, release: 0.6)
+    }
+    part
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { earworm.run(try piece()) }
+}
