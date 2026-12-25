@@ -34,6 +34,8 @@ export class Piece {
     this.canvas.setAttribute("aria-hidden", "true");
     element.append(this.canvas);
     this.resize();
+    // already drawn, so there is nothing to do until it is touched
+    this.isResting = true;
     element.classList.add("ready");
   }
 

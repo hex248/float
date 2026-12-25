@@ -80,10 +80,11 @@ export function tint(geometry: BufferGeometry, base: string, seed: number): Buff
   if (!position) return geometry;
   const colors = new Float32Array(position.count * 3);
   const color = new Color();
+  const plain = new Color(base);
   for (let i = 0; i < position.count; i++) {
     const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
     const mix = noise(x * 1.7 + seed, y * 3.1, z * 2) * 0.6 + noise(x * 6, y * 9 + seed, z * 6) * 0.4;
-    color.set(base).offsetHSL(mix * 0.008, 0, mix * 0.022);
+    color.copy(plain).offsetHSL(mix * 0.008, 0, mix * 0.022);
     colors.set([color.r, color.g, color.b], i * 3);
   }
   geometry.setAttribute("color", new BufferAttribute(colors, 3));
