@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>float</title>
+    <meta name="description" content="A review tool for you and your agent. Point at what needs to change, and your agent knows exactly where." />
+    <link rel="icon" type="image/png" href="./public/favicon.png" />
+    <link rel="stylesheet" href="./src/styles.css" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1 class="clay word" data-clay="word">float</h1>
+      <nav>
+        <a class="clay pill violet" data-clay="github" href="https://github.com/hex248/float">github</a>
+        <button class="clay pill orange" data-clay="agent setup" data-copies="setup" type="button">agent setup</button>
+      </nav>
+    </header>
+    <main>
+      <div class="film">
+        <video src="./public/highlight.mp4" poster="./public/poster.jpg" muted loop playsinline preload="auto" aria-label="Reviewing a crystal, a robot, shaders, a video and a sound in float, then sending comments to the agent and approving the next draft"></video>
+        <button class="clay pill blue" data-clay="sound on" type="button">sound on</button>
+      </div>
+      <section class="about">
+        <p class="lead">float is where you and your agent shape things together.</p>
+        <p>Your agent makes something: an image, a 3D model, an animation, a shader, a video or a sound. You open it in your browser and point at what needs to change. Your agent gets your words and the exact spot, frame or moment you meant.</p>
+        <ol>
+          <li><span class="clay number" data-clay="1" aria-hidden="true"></span><p><b>It shares a draft.</b> You get a link to a page on your own computer.</p></li>
+          <li><span class="clay number" data-clay="2" aria-hidden="true"></span><p><b>You leave your marks.</b> Click, draw or paint on it, then approve it or ask for changes.</p></li>
+          <li><span class="clay number" data-clay="3" aria-hidden="true"></span><p><b>It reshapes it.</b> The next draft appears beside the last one, until you are happy with it.</p></li>
+        </ol>
+      </section>
+      <pre class="code"><code><i># share a draft and get a link to it</i>
+<b>flo submit</b> --manifest float.json
+
+<i># wait for your comments</i>
+<b>flo wait</b> crystal-pickup-23487a
+
+<i># share the next draft in the same review</i>
+<b>flo submit</b> --manifest float.json --review crystal-pickup-23487a
+
+<i># read earlier feedback, or see every review</i>
+<b>flo feedback</b> crystal-pickup-23487a --round 1
+<b>flo list</b></code></pre>
+      <div class="code setup">
+        <code id="setup">Set up float and its skill, a review tool for agents: https://github.com/hex248/float</code>
+        <button class="clay pill green" data-clay="copy" data-copies="setup" type="button" aria-label="Copy agent setup">copy</button>
+      </div>
+    </main>
+    <p class="sr-only" role="status" aria-live="polite"></p>
+  </body>
+</html>

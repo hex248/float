@@ -1,0 +1,32 @@
+[
+  {
+    "id": "backflip",
+    "say": "Make it JUMP... and do a BACKFLIP here!!",
+    "voice": "A wildly over-excited wrestling ring announcer, booming and hoarse, rolling and stretching the big words, almost screaming with joy by the end.",
+    "take": 2
+  },
+  {
+    "id": "pink",
+    "say": "This... should be PINK.",
+    "voice": "An absurdly posh, theatrical old fashion designer, nasal and breathy, deeply offended, drawing out the last word with enormous drama.",
+    "take": 2
+  },
+  {
+    "id": "shiny",
+    "say": "Too shiny here!",
+    "voice": "A tiny, squeaky, frantic goblin with a very high pitched, raspy, cartoonish voice, hissing and recoiling from bright light.",
+    "take": 1
+  },
+  {
+    "id": "clump",
+    "say": "These pieces... clump together.",
+    "voice": "A mad scientist with a deep, gravelly, wobbling voice, muttering suspiciously and slowly, as if uncovering a sinister plot.",
+    "take": 1
+  },
+  {
+    "id": "harsh",
+    "say": "This last note is HARSH!",
+    "voice": "A melodramatic elderly opera diva with huge warbling vibrato, wailing in agony as if personally wounded.",
+    "take": 2
+  }
+]

@@ -1,0 +1,262 @@
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource/commit-mono/latin-400.css";
+
+:root {
+  /* how many pixels one unit of clay takes up. a button is one unit tall */
+  --unit: 52px;
+  --ink: #1d1a22;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* the frame's shadow reaches past the edge of a phone screen */
+html,
+body {
+  overflow-x: clip;
+}
+
+body {
+  background: #fff;
+  color: var(--ink);
+  font:
+    400 18px / 1.6 "Inter Variable",
+    system-ui,
+    sans-serif;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 32px 40px 96px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 44px;
+}
+
+nav {
+  display: flex;
+  gap: 16px;
+}
+
+/* clay is drawn on a canvas over the real element, which stays usable if it never arrives */
+.clay {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--unit);
+  border: 0;
+  background: none;
+  font:
+    700 18px / 1 "Inter Variable",
+    system-ui,
+    sans-serif;
+  color: #fff;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.clay canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.pill {
+  padding: 0 24px;
+  border-radius: 99px;
+}
+.pill:not(.ready).violet {
+  background: #7a35e0;
+}
+.pill:not(.ready).orange {
+  background: #c94f00;
+}
+.pill:not(.ready).blue {
+  background: #1261e6;
+}
+.pill:not(.ready).green {
+  background: #0c7d3d;
+}
+.clay.ready {
+  color: transparent;
+}
+.word {
+  font-size: 44px;
+  cursor: default;
+}
+.word:not(.ready) {
+  color: var(--ink);
+}
+.number {
+  flex: none;
+  width: calc(var(--unit) * 0.8);
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid #1261e6;
+  outline-offset: 5px;
+}
+
+.film {
+  position: relative;
+  --frame: var(--unit);
+  padding: calc(var(--frame) * 0.3);
+}
+.film video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: #171717;
+}
+.film > canvas {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* sits on the bottom edge of the frame */
+.film .clay {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: calc(var(--frame) * 0.2 - var(--unit) / 2);
+  translate: -50% 0;
+}
+
+.about {
+  max-width: 760px;
+  margin: 72px 0 48px;
+}
+.lead {
+  font-size: 40px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin-bottom: 20px;
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+ol {
+  list-style: none;
+  padding: 0;
+  margin-top: 36px;
+  display: grid;
+  gap: 20px;
+}
+li {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.code {
+  background: #f6f1ea;
+  border-radius: 22px;
+  padding: 28px 32px;
+  font:
+    400 16px / 1.75 "Commit Mono",
+    ui-monospace,
+    monospace;
+  overflow-x: auto;
+}
+.code code {
+  font: inherit;
+}
+.code i {
+  font-style: normal;
+  color: #766c62;
+}
+.code b {
+  font-weight: 400;
+  color: #a3155c;
+}
+.setup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  margin-top: 24px;
+  overflow: visible;
+}
+.setup code {
+  overflow-wrap: anywhere;
+}
+.setup .clay {
+  flex: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 720px) {
+  :root {
+    --unit: 40px;
+  }
+  body {
+    font-size: 17px;
+    padding: 20px 18px 64px;
+  }
+  header {
+    margin-bottom: 24px;
+  }
+  nav {
+    gap: 8px;
+  }
+  header {
+    --unit: 29px;
+  }
+  .film {
+    --frame: 26px;
+    margin: 0 -8px;
+  }
+  .film .clay {
+    --unit: 34px;
+  }
+  /* small buttons keep a finger-sized target */
+  nav .clay::before,
+  .film .clay::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  .word {
+    font-size: 26px;
+  }
+  nav .clay:not(.ready) {
+    font-size: 14px;
+    padding: 0 12px;
+  }
+  .film video {
+    border-radius: 8px;
+  }
+  .about {
+    margin: 48px 0 36px;
+  }
+  .lead {
+    font-size: 30px;
+  }
+  .code {
+    padding: 20px;
+    font-size: 14px;
+  }
+  .setup {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+}
